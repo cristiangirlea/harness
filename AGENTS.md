@@ -85,6 +85,13 @@ Do not attach self-hosted runners or route public contributions to private machi
 - Tests first, seen failing. Windows temp dirs have 8.3 short names: compare paths after
   `filepath.EvalSymlinks`. Files are LF (`.gitattributes`). Secrets are never read, printed or
   committed. Small diffs: don't restyle what you didn't change. Not sure? Ask, with one proposal.
+- **Changelog and releases.** `CHANGELOG.md` follows Keep a Changelog. A change users get has its
+  line under `## [Unreleased]`, added in one Markdown-only changelog PR after the code PRs merge
+  (one per batch; CI-, test- and internal-docs-only changes skip it). A release, only when a
+  maintainer asks, is a prep PR that moves those lines under `## [X.Y.Z] - YYYY-MM-DD`, leaves
+  Unreleased empty, updates the compare links and every place naming the version, and says "Part
+  of #N", never a closing keyword; after it merges with CI green, a maintainer tags `vX.Y.Z` on that
+  merge commit and the GitHub release notes are that section.
 
 ## Scripts
 
