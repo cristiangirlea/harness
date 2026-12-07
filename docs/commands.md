@@ -569,3 +569,99 @@ experience only if the pull request merges after the answer. GitHub exercises ne
 `gh`; recall reads the committed `PLAN.md` from repositories in run and batch records.
 Material and reveals are masked before storage. Practice remains available when the
 game is disabled.
+
+## Local A2A fixture
+
+Build from this checkout and use a fresh PowerShell session. The process-scoped
+key authenticates one trusted caller. Keep the pipe and environment private.
+
+```powershell
+go build -o ./hrn-a2a.exe ./cmd/hrn
+$env:HRN_A2A_TOKEN = [Guid]::NewGuid().ToString('N')
+@{token=$env:HRN_A2A_TOKEN; operation='Card'} | ConvertTo-Json -Compress | ./hrn-a2a.exe a2a
+@{token=$env:HRN_A2A_TOKEN; operation='GetTask'; id='demo'} | ConvertTo-Json -Compress | ./hrn-a2a.exe a2a
+Remove-Item Env:HRN_A2A_TOKEN
+```
+
+One process accepts one JSON envelope up to 4096 bytes terminated by EOF. Success
+writes an Agent Card or Task as JSON. Errors go to stderr with a nonzero exit.
+The custom stdio binding uses a token in the envelope. The only task is the fixed
+completed demo with an agent status message. It never reads run records or starts
+a backend. No network listener, standard transport, discovery service, submission,
+streaming, cancellation or full A2A conformance is provided.
+
+HRN is the advertised identity. Claude Code, Codex and agy can supply an agent
+loop behind HRN. Inference alone supplies model predictions. An external peer
+needs an agreed binding and authenticated identity. Before connecting one,
+test discovery, version negotiation, per-task access control, state and error
+mapping and a round trip with its independent client on the chosen transport.
+Keep Ada's supervisor JSONL and MCP tools on their existing interfaces.
+
+[Agent2Agent 1.0 specification](https://a2a-protocol.org/v1.0.0/specification/)
+
+## Read one local run over A2A HTTP+JSON
+
+Build the executable as above. Set HRN_HOME to the trusted run store and
+HRN_A2A_TOKEN to a fresh private token of at least 32 characters. Start
+`./hrn-a2a.exe a2a serve RUN_ID` with one exact existing run ID. The only
+listener is 127.0.0.1 on a system-assigned port. The first stdout line gives
+its base URL. Stop with Ctrl+C. Plain HTTP is for same-machine testing only.
+
+Fetch `/.well-known/agent-card.json` for discovery. Send the token in
+`Authorization: Bearer TOKEN` to `GET /tasks/RUN_ID`. The response contains
+the permitted ID, context ID and state. A task record maps to working and a
+successful result to completed. A canceled or refused result maps to canceled
+or rejected. Known remaining terminal failures map to failed. The handler
+checks the local viewer at startup and rechecks ownership on every read.
+A missing or inaccessible record produces the same response. History, logs
+and output are omitted.
+
+Reproduce the independent client test from the checkout root:
+
+```powershell
+go build -o ./hrn-a2a.exe ./cmd/hrn
+uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py ./hrn-a2a.exe
+```
+
+The Python SDK is a test-only dependency. The probe creates a temporary HRN
+store, observes a synthetic task, runs a local arithmetic check, records its
+outcome and reads status again. It closes the listener when finished.
+Only discovery and authenticated GetTask have been tested with this SDK.
+There is no task listing, scheduling, cancellation, external deployment,
+production TLS or claim of full protocol conformance.
+## Delegate a text review locally or over SSH
+
+Build the patched CLI on the machine that requests the review. For a remote
+review, the remote SSH account must also resolve this patched binary as
+`hrn` and have an authenticated native Claude Code plan login. The remote
+HRN preferences must enable Claude and select its native plan provider.
+Named account pools are currently unsupported in this review path.
+
+A client such as Codex can pipe the text it wants reviewed into either command:
+
+```powershell
+Get-Content -Raw ./draft.txt | ./hrn-a2a.exe a2a ask
+Get-Content -Raw ./draft.txt | ./hrn-a2a.exe a2a ask my-laptop
+```
+
+Set HRN_A2A_TOKEN to the same private random value (at least 32 characters)
+in the requesting process and in the remote peer's non-interactive environment.
+For a local review the peer inherits the value. For SSH, provision it on each
+machine using your normal credential mechanism. Keep it out of command lines,
+shell history, and agent prompts. Use a preconfigured SSH alias and verified
+host key. Only the text supplied on stdin is sent for review. A real request
+uses the receiver's Claude Code login and may consume its plan allowance.
+
+The client starts the fixed remote command `hrn a2a review-peer` over SSH.
+HTTP/1.1 messages travel through process pipes. The card's logical origin
+`http://hrn.invalid` is resolved by the pipe transport. No TCP listener is
+required by HRN. Each session accepts one bounded text message and one task.
+SendMessage returns a terminal task, GetTask retrieves its review text, and
+an identical retry in the same session reuses the result. Closing the pipe
+discards the task. Reopening a session can start a new review. The receiver
+runs Claude with a fresh temporary working directory, read-only mode, no tools,
+no skills, a single turn and a two-minute deadline.
+
+With a paired TideDesk session, an operator can use the remote UI to configure
+or run the peer. Pairing alone does not establish an SSH alias, install HRN,
+or carry A2A requests. Native TideDesk transport is outside this implementation.
