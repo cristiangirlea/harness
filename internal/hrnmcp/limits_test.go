@@ -552,7 +552,7 @@ func TestRunToolRoutesOrRefusesALimitedContinuationAccount(t *testing.T) {
 	}
 }
 
-func TestRunToolWarnsAboutANamedNearlySpentBackend(t *testing.T) {
+func TestRunToolStartsANamedNearlySpentBackendOnTheOtherOne(t *testing.T) {
 	s := connect(t, t.TempDir())
 	standIn(t)
 	home := t.TempDir()
@@ -566,24 +566,27 @@ func TestRunToolWarnsAboutANamedNearlySpentBackend(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rollout.jsonl"), []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The codex stand-in ends limited, so the answer is claude's carry-on; the codex run is the limited one.
 	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","mode":"auto"}`)
-	id, _ := res.StructuredContent.(map[string]any)["limited_run_id"].(string)
+	sc, _ := res.StructuredContent.(map[string]any)
+	if limited, _ := sc["limited_run_id"].(string); limited != "" {
+		t.Fatalf("codex ran and reached its limit (%s): %s", limited, res.Text())
+	}
+	id, _ := sc["run_id"].(string)
 	rec, _ := runlog.Load(id)
-	if rec.Backend != "codex" {
-		t.Fatalf("ran on %q, want codex as named: %s", rec.Backend, res.Text())
+	if rec.Backend != "claude" {
+		t.Fatalf("ran on %q, want claude: %s", rec.Backend, res.Text())
 	}
 	events, _ := runlog.Events(id)
 	said := false
 	for _, e := range events {
-		said = said || e.Kind == agent.EventInfo && strings.Contains(e.Text, "running on codex as named")
+		said = said || e.Kind == agent.EventInfo && strings.Contains(e.Text, "codex has 2.0% of its 5h window left")
 	}
 	if !said {
-		t.Error("the run does not warn that codex is nearly spent")
+		t.Error("the run does not say why it started on claude")
 	}
 }
 
-func TestRunToolContinuesOnANamedNearlySpentBackend(t *testing.T) {
+func TestRunToolContinuesANamedNearlySpentBackendOnTheOtherOne(t *testing.T) {
 	s := connect(t, t.TempDir())
 	standIn(t)
 	home := t.TempDir()
@@ -605,18 +608,17 @@ func TestRunToolContinuesOnANamedNearlySpentBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := s.call(t, "run", fmt.Sprintf(`{"prompt":"again","backend":"codex","continue_run_id":%q}`, rec.ID()))
-	id, _ := res.StructuredContent.(map[string]any)["limited_run_id"].(string)
+	sc, _ := res.StructuredContent.(map[string]any)
+	if limited, _ := sc["limited_run_id"].(string); limited != "" {
+		t.Fatalf("codex ran and reached its limit (%s): %s", limited, res.Text())
+	}
+	id, _ := sc["run_id"].(string)
 	follow, _ := runlog.Load(id)
-	if follow.Backend != "codex" || follow.Continues != rec.ID() {
-		t.Fatalf("follow-up on %q continuing %q, want codex continuing %s: %s", follow.Backend, follow.Continues, rec.ID(), res.Text())
+	if follow.Backend != "claude" || follow.Continues != rec.ID() {
+		t.Fatalf("follow-up on %q continuing %q, want claude continuing %s: %s", follow.Backend, follow.Continues, rec.ID(), res.Text())
 	}
-	events, _ := runlog.Events(id)
-	said := false
-	for _, e := range events {
-		said = said || e.Kind == agent.EventInfo && strings.Contains(e.Text, "running on codex as named")
-	}
-	if !said {
-		t.Error("the follow-up does not warn that codex is nearly spent")
+	if !strings.Contains(follow.RouteNote, "codex has 2.0% of its 5h window left") {
+		t.Errorf("route note = %q, want why it moved to claude", follow.RouteNote)
 	}
 }
 

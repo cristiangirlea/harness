@@ -568,14 +568,11 @@ the message gives one. Then:
   and the info event says why. A window with no report, or whose reset has passed (shown
   as stale), never moves a run. A backend with named accounts keeps choosing among them
   by `account_reserve_percent` (below) instead.
-- A backend named for the run (`-b`, the MCP `backend` field) stays where it is when only
-  its quota is low: the plan still answers until the limit itself, the figure is the
-  last one a run reported, and the name is the caller's choice. The info event warns
-  ("running on codex as named"). A remembered limit still moves a named backend, since
-  that run would fail at once; `--no-switch` keeps either from moving it.
-  A batch's backends (`-b`, a spec's or task's `backend`, its retries) are not named in
-  this sense: an attempt moves as it would at a limit. A continuation of a run with a
-  retrieval pin, or a batch with retrieval on, stays too, since a move would break the
+- A backend named for the run (`-b`, the MCP `backend` field) moves the same way, so the
+  last 10% of a plan is kept rather than spent on a run that may stop at the limit; the
+  model it was given belongs to that backend and is dropped. `--no-switch` keeps a run on
+  its backend. A continuation of a run with a
+  retrieval pin, or a batch with retrieval on, stays, since a move would break the
   pin ("running on codex to keep its retrieval pin"). A reset further off than its window can last (6 hours for
   the 5h window, 8 days for the weekly one) is taken as a misread figure and ignored.
 - Under the plan policy, nothing moves automatically to `api`, which is billed per token, unless its endpoint is

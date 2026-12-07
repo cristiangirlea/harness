@@ -351,10 +351,9 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 
 	// Resolve replacement before continuation planning; the requested model belongs to the original backend.
 	var routed string
-	named := backend != ""
 	plan := followup.Plan{Account: *account}
 	if *continueID != "" {
-		req := followup.Request{RunID: *continueID, Backend: backend, Named: named, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
+		req := followup.Request{RunID: *continueID, Backend: backend, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
 		chosen, reason, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
 		if err != nil {
 			return 2, err
@@ -426,7 +425,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
-		backend, routed, bothOut = followup.ChooseWaiting(backend, named)
+		backend, routed, bothOut = followup.ChooseWaiting(backend)
 		if bothOut && opts.WaitLimit > 0 {
 			waited, err := waitToStart(parent, meant, routed, waits)
 			if err != nil {

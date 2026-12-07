@@ -568,7 +568,7 @@ func saidInfo(t *testing.T, id, want string) bool {
 	return false
 }
 
-func TestRunOnANamedNearlySpentBackendWarnsAndStays(t *testing.T) {
+func TestRunOnANamedNearlySpentBackendStartsOnTheOtherOne(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t)
 	nearlySpentCodex(t)
@@ -580,11 +580,11 @@ func TestRunOnANamedNearlySpentBackendWarnsAndStays(t *testing.T) {
 			first = r
 		}
 	}
-	if first.Backend != "codex" {
-		t.Fatalf("first run on %q, want codex as named", first.Backend)
+	if first.Backend != "claude" {
+		t.Fatalf("first run on %q, want claude: codex is nearly spent", first.Backend)
 	}
-	if !saidInfo(t, first.ID, "running on codex as named") {
-		t.Error("the run does not warn that codex is nearly spent")
+	if !saidInfo(t, first.ID, "codex has 2.0% of its 5h window left") {
+		t.Error("the run does not say why it started on claude")
 	}
 }
 
