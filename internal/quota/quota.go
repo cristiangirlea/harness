@@ -32,13 +32,13 @@ type Quota struct {
 	FiveHour, Week *Window
 }
 
-// lowPercent: below this much left, a window is shown as low.
-const lowPercent = 10
+// LowPercent: below this much left, a window is shown as low and runs move off its plan.
+const LowPercent = 10
 
 // Part is one window described for a person.
 type Part struct {
 	Text  string
-	Low   bool // under lowPercent left
+	Low   bool // under LowPercent left
 	Stale bool // its reset time has passed, so the figure is no longer current
 }
 
@@ -57,7 +57,7 @@ func (q Quota) Parts(now time.Time) []Part {
 			out = append(out, Part{Text: left + " before its reset " + span(now.Sub(w.w.ResetsAt)) + " ago (stale)", Stale: true})
 			continue
 		}
-		out = append(out, Part{Text: left + ", resets in " + span(w.w.ResetsAt.Sub(now)), Low: w.w.Left < lowPercent})
+		out = append(out, Part{Text: left + ", resets in " + span(w.w.ResetsAt.Sub(now)), Low: w.w.Left < LowPercent})
 	}
 	return out
 }

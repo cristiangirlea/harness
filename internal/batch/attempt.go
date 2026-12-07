@@ -355,6 +355,16 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			plan.freshAccount = carry.Backend == name && carry.Result.Account != ""
 			carry = nil
 		}
+		if opts.NoSwitch && atReset == nil && retryOn == nil {
+			// A pinned attempt cannot move, and starting it would spend the last of the plan on a limited run.
+			if low := followup.QuotaLow(name, time.Now()); low != "" {
+				outOfPlans = low + "; this task stays on " + name
+				text := "skipping an attempt on " + name + ": " + outOfPlans
+				s.decide(flow.StatusSkipped, text)
+				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
+				continue
+			}
+		}
 		if !opts.NoSwitch && atReset == nil && retryOn == nil {
 			keep := ""
 			if retrievalOn(opts) {
