@@ -194,12 +194,17 @@ func WaitFor(ctx context.Context, s WaitScope, spent Spent, b *Budget, note func
 }
 
 // ChooseWaiting is Choose for a new run, named or not; bothOut reports that the backend and its partner are both limited.
-func ChooseWaiting(backend string) (pick, why string, bothOut bool) {
+// A run with retrieval on stays on a nearly spent plan, since its knowledge version is bound to that backend and model.
+func ChooseWaiting(backend, retrieval string) (pick, why string, bothOut bool) {
 	meant := backend
 	if meant == "" {
 		meant = resolve.DefaultBackendNameIn(runlog.Home())
 	}
-	pick, why, bothOut = PickKeeping(meant, time.Now(), nil, "")
+	keep := ""
+	if retrieval != "" && retrieval != "off" {
+		keep = "to keep its retrieval pin"
+	}
+	pick, why, bothOut = PickKeeping(meant, time.Now(), nil, keep)
 	if pick == meant {
 		pick = backend
 	}

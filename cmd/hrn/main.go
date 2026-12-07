@@ -425,7 +425,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
-		backend, routed, bothOut = followup.ChooseWaiting(backend)
+		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
 			waited, err := waitToStart(parent, meant, routed, waits)
 			if err != nil {

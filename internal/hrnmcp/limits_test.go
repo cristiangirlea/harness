@@ -586,6 +586,61 @@ func TestRunToolStartsANamedNearlySpentBackendOnTheOtherOne(t *testing.T) {
 	}
 }
 
+func TestRunToolKeepsARetrievalPinnedRunOnANearlySpentBackend(t *testing.T) {
+	s := connect(t, t.TempDir())
+	standIn(t)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2026", "01", "01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"timestamp":%q,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":98,"window_minutes":300,"resets_at":%d}}}}`,
+		time.Now().Format(time.RFC3339), time.Now().Add(time.Hour).Unix())
+	if err := os.WriteFile(filepath.Join(dir, "rollout.jsonl"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","model":"m-1","mode":"auto","retrieval":"required","retrieval_tenant":"t","retrieval_project":"p","retrieval_revision":"0123456789012345678901234567890123456789","retrieval_version":"v-1"}`)
+	recs, _ := runlog.List(5)
+	if len(recs) == 0 {
+		t.Fatalf("no run recorded: %s", res.Text())
+	}
+	first := recs[len(recs)-1]
+	if first.Backend != "codex" || first.Task.Model != "m-1" {
+		t.Fatalf("ran on %q with model %q, want codex and m-1: the knowledge version is bound to them: %s", first.Backend, first.Task.Model, res.Text())
+	}
+	events, _ := runlog.Events(first.ID)
+	said := false
+	for _, e := range events {
+		said = said || e.Kind == agent.EventInfo && strings.Contains(e.Text, "to keep its retrieval pin")
+	}
+	if !said {
+		t.Error("the run does not say why it stayed on a nearly spent codex")
+	}
+}
+
+func TestRunToolMovesANamedNearlySpentBackendWithoutItsModel(t *testing.T) {
+	s := connect(t, t.TempDir())
+	standIn(t)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2026", "01", "01")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"timestamp":%q,"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":98,"window_minutes":300,"resets_at":%d}}}}`,
+		time.Now().Format(time.RFC3339), time.Now().Add(time.Hour).Unix())
+	if err := os.WriteFile(filepath.Join(dir, "rollout.jsonl"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","model":"m-1","mode":"auto"}`)
+	id, _ := res.StructuredContent.(map[string]any)["run_id"].(string)
+	rec, _ := runlog.Load(id)
+	if rec.Backend != "claude" || rec.Task.Model != "" {
+		t.Fatalf("ran on %q with model %q, want claude and no model: %s", rec.Backend, rec.Task.Model, res.Text())
+	}
+}
+
 func TestRunToolContinuesANamedNearlySpentBackendOnTheOtherOne(t *testing.T) {
 	s := connect(t, t.TempDir())
 	standIn(t)
@@ -607,15 +662,15 @@ func TestRunToolContinuesANamedNearlySpentBackendOnTheOtherOne(t *testing.T) {
 	if err := rec.Close(agent.Result{Backend: "codex", Status: agent.StatusOK}); err != nil {
 		t.Fatal(err)
 	}
-	res := s.call(t, "run", fmt.Sprintf(`{"prompt":"again","backend":"codex","continue_run_id":%q}`, rec.ID()))
+	res := s.call(t, "run", fmt.Sprintf(`{"prompt":"again","backend":"codex","model":"m-1","continue_run_id":%q}`, rec.ID()))
 	sc, _ := res.StructuredContent.(map[string]any)
 	if limited, _ := sc["limited_run_id"].(string); limited != "" {
 		t.Fatalf("codex ran and reached its limit (%s): %s", limited, res.Text())
 	}
 	id, _ := sc["run_id"].(string)
 	follow, _ := runlog.Load(id)
-	if follow.Backend != "claude" || follow.Continues != rec.ID() {
-		t.Fatalf("follow-up on %q continuing %q, want claude continuing %s: %s", follow.Backend, follow.Continues, rec.ID(), res.Text())
+	if follow.Backend != "claude" || follow.Continues != rec.ID() || follow.Task.Model != "" {
+		t.Fatalf("follow-up on %q (model %q) continuing %q, want claude with no model continuing %s: %s", follow.Backend, follow.Task.Model, follow.Continues, rec.ID(), res.Text())
 	}
 	if !strings.Contains(follow.RouteNote, "codex has 2.0% of its 5h window left") {
 		t.Errorf("route note = %q, want why it moved to claude", follow.RouteNote)

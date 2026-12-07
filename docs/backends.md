@@ -571,9 +571,9 @@ the message gives one. Then:
 - A backend named for the run (`-b`, the MCP `backend` field) moves the same way, so the
   last 10% of a plan is kept rather than spent on a run that may stop at the limit; the
   model it was given belongs to that backend and is dropped. `--no-switch` keeps a run on
-  its backend. A continuation of a run with a
-  retrieval pin, or a batch with retrieval on, stays, since a move would break the
-  pin ("running on codex to keep its retrieval pin"). A reset further off than its window can last (6 hours for
+  its backend. A run or batch with retrieval on, or a continuation of a run with a
+  retrieval pin, stays, since its knowledge version is bound to the backend and model
+  and a move would break the pin ("running on codex to keep its retrieval pin"). A reset further off than its window can last (6 hours for
   the 5h window, 8 days for the weekly one) is taken as a misread figure and ignored.
 - Under the plan policy, nothing moves automatically to `api`, which is billed per token, unless its endpoint is
   opted in as local (below). Without preferences, gemini, opencode and agy are not partners either.

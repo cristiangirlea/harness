@@ -51,7 +51,7 @@ func TestPickMovesANearlySpentBackendToItsPartner(t *testing.T) {
 					t.Errorf("why = %q, want it to contain %q", why, want)
 				}
 			}
-			if pick, why, _ := ChooseWaiting("codex"); pick != "claude" || why == "" {
+			if pick, why, _ := ChooseWaiting("codex", ""); pick != "claude" || why == "" {
 				t.Errorf("ChooseWaiting(codex) = %q, %q; want claude and a reason", pick, why)
 			}
 		})
@@ -121,8 +121,14 @@ func TestANamedBackendMovesOffANearlySpentPlan(t *testing.T) {
 	standIn(t, true, true)
 	now := time.Now()
 	fakeQuota(t, map[string]quota.Quota{"codex": {FiveHour: window(2, now.Add(time.Hour))}})
-	if pick, why, _ := ChooseWaiting("codex"); pick != "claude" || !strings.Contains(why, "starting on claude") {
+	if pick, why, _ := ChooseWaiting("codex", ""); pick != "claude" || !strings.Contains(why, "starting on claude") {
 		t.Errorf("ChooseWaiting(codex) = %q, %q; want claude and why", pick, why)
+	}
+	if pick, why, _ := ChooseWaiting("codex", "required"); pick != "codex" || !strings.Contains(why, "to keep its retrieval pin") {
+		t.Errorf("ChooseWaiting(codex, retrieval) = %q, %q; want codex and why", pick, why)
+	}
+	if pick, _, _ := ChooseWaiting("codex", "off"); pick != "claude" {
+		t.Errorf("ChooseWaiting(codex, retrieval off) = %q, want claude", pick)
 	}
 }
 

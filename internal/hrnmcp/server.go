@@ -297,7 +297,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if !args.NoSwitch && args.Account == "" && args.ContinueRunID == "" {
 				meant := args.Backend
 				var bothOut bool
-				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend)
+				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, args.Retrieval)
 				if bothOut && args.WaitLimit > 0 {
 					def := resolve.DefaultBackendNameIn(runlog.Home())
 					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: true}, nil, waits, func(r followup.Reset) {
