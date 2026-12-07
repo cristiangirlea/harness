@@ -561,10 +561,10 @@ the message gives one. Then:
   tool) shows each limit it remembers, also for a backend with no partner (agy without
   preferences). A limit can lift early (codex sells credits); deleting the file forgets it.
 - Before a limit is reached, the plan quota that `hrn backends` shows is weighed too. When
-  a current 5h or weekly window of claude or codex has less than 5% left, a run, a batch
+  a current 5h or weekly window of claude or codex has less than 10% left, a run, a batch
   attempt, a retry or a `--continue` meant for it starts on its partner, and the run's
   info event (a batch's `switch` event) names the window and how much is left. Nothing
-  moves when the partner is not ready, or is itself under 5% in a window: the run stays
+  moves when the partner is not ready, or is itself under 10% in a window: the run stays
   and the info event says why. A window with no report, or whose reset has passed (shown
   as stale), never moves a run. A backend with named accounts keeps choosing among them
   by `account_reserve_percent` (below) instead.

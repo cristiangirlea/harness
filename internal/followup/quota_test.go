@@ -30,8 +30,9 @@ func window(left float64, resets time.Time) *quota.Window {
 func TestPickMovesANearlySpentBackendToItsPartner(t *testing.T) {
 	now := time.Now()
 	for name, q := range map[string]quota.Quota{
-		"5h":     {FiveHour: window(3, now.Add(time.Hour)), Week: window(60, now.Add(48*time.Hour))},
-		"weekly": {FiveHour: window(80, now.Add(time.Hour)), Week: window(2, now.Add(48*time.Hour))},
+		"5h":        {FiveHour: window(3, now.Add(time.Hour)), Week: window(60, now.Add(48*time.Hour))},
+		"weekly":    {FiveHour: window(80, now.Add(time.Hour)), Week: window(2, now.Add(48*time.Hour))},
+		"under ten": {FiveHour: window(80, now.Add(time.Hour)), Week: window(7, now.Add(48*time.Hour))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HRN_HOME", t.TempDir())
@@ -41,7 +42,11 @@ func TestPickMovesANearlySpentBackendToItsPartner(t *testing.T) {
 			if pick != "claude" || both {
 				t.Fatalf("Pick = %q (both out %v), want claude", pick, both)
 			}
-			for _, want := range []string{"codex has", name, "starting on claude"} {
+			label := name
+			if name == "under ten" {
+				label = "weekly window left, under 10%"
+			}
+			for _, want := range []string{"codex has", label, "starting on claude"} {
 				if !strings.Contains(why, want) {
 					t.Errorf("why = %q, want it to contain %q", why, want)
 				}
@@ -58,7 +63,7 @@ func TestPickIgnoresUnknownOrStaleQuota(t *testing.T) {
 	for name, q := range map[string]quota.Quota{
 		"unknown":           {},
 		"stale":             {FiveHour: window(0, now.Add(-time.Minute)), Week: window(1, now.Add(-time.Hour))},
-		"plenty":            {FiveHour: window(40, now.Add(time.Hour)), Week: window(5, now.Add(48*time.Hour))},
+		"plenty":            {FiveHour: window(40, now.Add(time.Hour)), Week: window(10, now.Add(48*time.Hour))},
 		"implausible":       {Week: window(0, now.Add(kernel.MaxLimitWindow+time.Hour))},
 		"reset exactly":     {FiveHour: window(0, now)},
 		"5h reset days off": {FiveHour: window(0, now.Add(7*time.Hour))},
@@ -148,6 +153,18 @@ func TestAContinuationFollowsTheNamedRule(t *testing.T) {
 	}
 	if pick, why, err := ChooseContinuation(Request{RunID: id}, true, ""); err != nil || pick != "" || why != "" {
 		t.Errorf("no-switch continuation = %q, %q, %v; want it left alone", pick, why, err)
+	}
+}
+
+func TestQuotaLowNamesANearlySpentBackendForPinnedWork(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	now := time.Now()
+	fakeQuota(t, map[string]quota.Quota{"codex": {Week: window(1, now.Add(48*time.Hour))}, "claude": {Week: window(50, now.Add(48*time.Hour))}})
+	if why := QuotaLow("codex", now); !strings.Contains(why, "codex has 1.0% of its weekly window left, under 10%") {
+		t.Errorf("QuotaLow(codex) = %q", why)
+	}
+	if why := QuotaLow("claude", now); why != "" {
+		t.Errorf("QuotaLow(claude) = %q, want nothing", why)
 	}
 }
 

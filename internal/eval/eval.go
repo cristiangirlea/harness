@@ -628,12 +628,16 @@ func Run(ctx context.Context, spec Spec, notify func(batch.Event)) (Record, batc
 
 // neverStarted is true only when no attempt reached the task: one that ran and failed is a real failure.
 func neverStarted(tr batch.TaskResult) bool {
+	if len(tr.Attempts) == 0 {
+		// The batch failed it before any attempt: its pinned backend was out of plan quota.
+		return tr.Status == batch.StatusFail
+	}
 	for _, a := range tr.Attempts {
 		if a.DidNotStart == "" {
 			return false
 		}
 	}
-	return len(tr.Attempts) > 0
+	return true
 }
 
 type cellResults struct {
@@ -780,7 +784,11 @@ func Summarize(spec Spec, res batch.Result, verdicts []Judgement) Table {
 				} else {
 					row.DidNotAct++
 				}
-				row.Statuses[string(c.tr.Attempts[len(c.tr.Attempts)-1].Result.Status)]++
+				if len(c.tr.Attempts) == 0 {
+					row.Statuses["skipped"]++
+				} else {
+					row.Statuses[string(c.tr.Attempts[len(c.tr.Attempts)-1].Result.Status)]++
+				}
 				continue
 			}
 			if c.passed {

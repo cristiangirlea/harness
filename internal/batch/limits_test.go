@@ -605,16 +605,99 @@ func TestAnAttemptMeantForANearlySpentBackendStartsOnItsPartner(t *testing.T) {
 // nearlySpent points the codex home variable at a session saying 3% of the weekly window is left.
 func nearlySpent(t *testing.T, variable string) {
 	t.Helper()
+	spentTo(t, variable, 97)
+}
+
+// spentTo points the codex home variable at a session saying used percent of the weekly window is gone.
+func spentTo(t *testing.T, variable string, used int) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv(variable, home)
 	sessions := filepath.Join(home, "sessions", "2026", "01", "01")
 	if err := os.MkdirAll(sessions, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	line := fmt.Sprintf(`{"timestamp":%q,"payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":97,"window_minutes":10080,"resets_at":%d}}}}`,
-		time.Now().Format(time.RFC3339), time.Now().Add(48*time.Hour).Unix())
+	line := fmt.Sprintf(`{"timestamp":%q,"payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":%d,"window_minutes":10080,"resets_at":%d}}}}`,
+		time.Now().Format(time.RFC3339), used, time.Now().Add(48*time.Hour).Unix())
 	if err := os.WriteFile(filepath.Join(sessions, "rollout.jsonl"), []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAnAttemptMeantForABackendUnderTenPercentStartsOnItsPartner(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	spentTo(t, "CODEX_HOME", 93)
+	res, events := run(t, Spec{Dir: dir, Backend: "codex", Tasks: []Task{{ID: "moved", Prompt: "p"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "claude" {
+		t.Fatalf("task = %+v, want one attempt on claude", tr)
+	}
+	if s := eventTexts(events, "switch"); !strings.Contains(s, "codex has 7.0% of its weekly window left, under 10%") {
+		t.Errorf("switch events = %q", s)
+	}
+}
+
+func TestANoSwitchTaskIsNotStartedOnANearlySpentBackend(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	nearlySpent(t, "CODEX_HOME")
+	codex, err := agent.Get("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Register(stub{"codex", func(_ context.Context, task agent.Task) agent.Result {
+		t.Error("codex ran though its plan was nearly spent")
+		return agent.Result{Backend: "codex", Status: agent.StatusOK}
+	}})
+	t.Cleanup(func() { agent.Register(codex) })
+	res, events := run(t, Spec{Dir: dir, Backend: "codex", Options: agent.Options{NoSwitch: true},
+		Tasks: []Task{{ID: "held", Prompt: "p"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusFail || len(tr.Attempts) != 0 {
+		t.Fatalf("task = %+v, want it not started", tr)
+	}
+	for _, want := range []string{"codex has 3.0% of its weekly window left", "stays on codex"} {
+		if !strings.Contains(tr.Error, want) {
+			t.Errorf("error = %q, want it to contain %q", tr.Error, want)
+		}
+	}
+	if s := eventTexts(events, "switch"); !strings.Contains(s, "skipping an attempt on codex") {
+		t.Errorf("switch events = %q", s)
+	}
+}
+
+func TestANoSwitchTaskSkipsANearlySpentBackendAndRunsItsRetry(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	nearlySpent(t, "CODEX_HOME")
+	res, _ := run(t, Spec{Dir: dir, Backend: "codex", Options: agent.Options{NoSwitch: true},
+		Tasks: []Task{{ID: "retried", Prompt: "p", Retry: []string{"claude"}}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "claude" {
+		t.Fatalf("task = %+v, want the retry entry to run on claude", tr)
+	}
+}
+
+func TestANoSwitchTaskOnABackendWithAccountsIsNotSkipped(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	nearlySpent(t, "CODEX_HOME")
+	if err := prefs.Save(runlog.Home(), prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {{Name: "work", Home: t.TempDir()}}}}); err != nil {
+		t.Fatal(err)
+	}
+	codex, err := agent.Get("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Register(stub{"codex", func(_ context.Context, task agent.Task) agent.Result {
+		return agent.Result{Backend: "codex", Status: agent.StatusOK, Final: "finished"}
+	}})
+	t.Cleanup(func() { agent.Register(codex) })
+	res, _ := run(t, Spec{Dir: dir, Backend: "codex", Options: agent.Options{NoSwitch: true},
+		Tasks: []Task{{ID: "accounts", Prompt: "p"}}})
+	if tr := res.Tasks[0]; tr.Status != StatusPass || len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "codex" {
+		t.Fatalf("task = %+v, want it run on codex: accounts keep their own reserve", tr)
 	}
 }
 

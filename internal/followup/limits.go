@@ -467,10 +467,16 @@ func PickKeeping(backend string, now time.Time, spent Spent, keep string) (pick,
 }
 
 // lowQuotaPercent: below this much left in a current window, a run starts on the partner.
-const lowQuotaPercent = 5
+const lowQuotaPercent = quota.LowPercent
 
 // planQuota is quota.For, replaced in tests.
 var planQuota = quota.For
+
+// QuotaLow is quotaLow under the saved preferences, for work that must stay on backend.
+func QuotaLow(backend string, now time.Time) string {
+	p, _ := resolve.BackendPreferences(runlog.Home())
+	return quotaLow(p, backend, now)
+}
 
 // quotaLow says which current window of backend's plan is nearly spent, or "" when none is known to be.
 // Accounts choose among themselves by their reserve, and an unknown or stale window never counts.

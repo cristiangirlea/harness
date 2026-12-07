@@ -1277,7 +1277,15 @@ func evalUnavailableProviders(res batch.Result) string {
 	seen := map[string]bool{}
 	for _, task := range res.Tasks {
 		if len(task.Attempts) == 0 {
-			return ""
+			// A cell skipped for its plan's quota never started either.
+			if task.Status != batch.StatusFail || task.Error == "" {
+				return ""
+			}
+			if !seen[task.Error] {
+				seen[task.Error] = true
+				reasons = append(reasons, task.Error)
+			}
+			continue
 		}
 		for _, attempt := range task.Attempts {
 			if attempt.DidNotStart == "" {

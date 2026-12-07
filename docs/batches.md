@@ -243,7 +243,9 @@ an extra attempt that does not use up a `retry` entry, and an attempt meant for 
 whose limit is remembered starts on that partner (see [When a plan's usage limit is
 reached](backends.md#when-a-plans-usage-limit-is-reached)). When both are limited, the attempt is
 skipped, and a task with nothing left to run fails without starting an agent, its error
-saying why. `no_switch` turns this off. With `wait_limit` set (a duration, on the spec or a
+saying why. `no_switch` turns this off, and a `no_switch` attempt meant for a backend with
+less than 10% left in a current window is skipped the same way rather than started on what is
+left of the plan; `wait_limit` does not wait for that window. With `wait_limit` set (a duration, on the spec or a
 task), the attempt waits instead for the soonest reset `limits.json` remembers for either
 backend, when that reset is within the limit, and then starts on that backend. The wait is an
 `info` event and a `waiting` decision step in the flow naming the backend and the reset time.

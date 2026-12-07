@@ -92,6 +92,25 @@ func TestOldEvalRowsKeepTheirDenominators(t *testing.T) {
 	}
 }
 
+func TestACellSkippedForItsPlansQuotaIsADidNotStart(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	spec := Spec{Spec: batch.Spec{Tasks: []batch.Task{{ID: "task"}}}, Matrix: []Variant{{Backend: "stub"}}}
+	var res batch.Result
+	if err := json.Unmarshal([]byte(`{"tasks":[
+		{"id":"e.task.stub.r1","status":"pass","commit":"abc","attempts":[{"result":{"status":"ok","turns":2}}]},
+		{"id":"e.task.stub.r2","status":"fail","error":"stub has 3.0% of its weekly window left, under 10%; this task stays on stub"}
+	]}`), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !neverStarted(res.Tasks[1]) {
+		t.Fatal("a cell skipped before its first attempt must count as not started, so rerun_unstarted retries it")
+	}
+	v := Summarize(spec, res, nil).Variants[0]
+	if v.Attempts != 2 || v.Passed != 1 || v.DidNotStart != 1 || v.PassRate() != 1 || v.Statuses["skipped"] != 1 {
+		t.Errorf("variant = %+v, pass rate %v", v, v.PassRate())
+	}
+}
+
 func TestACellWhoseEarlierAttemptRanIsAFailureNotADidNotStart(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	spec := Spec{Spec: batch.Spec{Tasks: []batch.Task{{ID: "task"}}}, Matrix: []Variant{{Backend: "stub"}}}
