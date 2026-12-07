@@ -89,7 +89,7 @@ func setupCells(spec Spec, res batch.Result) map[[2]string]setupCell {
 		}
 		repeat := group.first.ID[strings.LastIndex(group.first.ID, ".r")+2:]
 		c := setupCell{passed: tr.Status == batch.StatusPass}
-		c.acted = c.passed || answerOnly[task] || !neverActed(tr)
+		c.acted = c.passed || answerOnly[task] || !neverActed(tr) && !neverStarted(tr)
 		if n := len(tr.Attempts); n > 0 {
 			r := tr.Attempts[n-1].Result
 			// Estimates cannot establish measured savings.

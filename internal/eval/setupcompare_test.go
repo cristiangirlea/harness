@@ -88,6 +88,24 @@ func TestCellsThatNeverActedAreLeftOutOfTheComparison(t *testing.T) {
 	}
 }
 
+func TestCellsSkippedForQuotaAreLeftOutOfTheComparison(t *testing.T) {
+	var spec Spec
+	for i := 0; i < 4; i++ {
+		spec.Tasks = append(spec.Tasks, batch.Task{ID: fmt.Sprintf("task%d", i), Gate: []string{"true"}})
+	}
+	spec.Matrix, spec.Repeats = []Variant{{Backend: "claude"}}, 3
+	cand := cellsOf("bbbbb", 4, 3, steady(1000))
+	for i := range cand.Tasks {
+		if strings.Contains(cand.Tasks[i].ID, ".task0.") {
+			cand.Tasks[i] = batch.TaskResult{ID: cand.Tasks[i].ID, Status: batch.StatusFail, Error: "claude has 3.0% of its weekly window left, under 10%"}
+		}
+	}
+	c := CompareSetups(spec, cellsOf("aaaaa", 4, 3, steady(1000)), cand)
+	if c.Candidate.DidNotAct != 3 || c.Candidate.Acted != 9 || c.Candidate.PassRate != 1 {
+		t.Errorf("verdict = %s (%s), candidate %+v; a cell that never started is not a failure of the setup", c.Verdict, c.Reason, c.Candidate)
+	}
+}
+
 func TestAComparisonWithTooFewPassingRepeatsIsInconclusive(t *testing.T) {
 	only := func(_ int, r int) (int64, bool, bool) { return 1000, r == 1, true }
 	c := compareCells(t, only, func(task, r int) (int64, bool, bool) { n, p, a := only(task, r); return n / 2, p, a })
