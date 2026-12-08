@@ -7,6 +7,16 @@ All notable changes to this project are documented in this file. The format foll
 
 Changes merged since v0.2.0, before this file was kept, are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...main).
 
+### Changed
+
+- Runs, batch attempts, retries and continuations move to the partner backend when their plan has
+  under 10% of a usage window left, instead of 5%. A run with a named backend (`-b`, or the MCP
+  `backend` field) moves too and drops its named model; `--no-switch`, backends with named
+  accounts and runs with retrieval on stay where they are.
+- A `no_switch` batch attempt, such as an eval cell, is not started on a backend under 10%. The
+  eval counts that cell as did not start: it is out of the pass rate, has no cost, is retried by
+  `rerun_unstarted`, and an eval where no cell started exits non-zero.
+
 ## [0.2.0] - 2026-11-26
 
 The first tagged release: 515 merged pull requests, listed in [the history up to v0.2.0](https://github.com/cristiangirlea/harness/commits/v0.2.0).
