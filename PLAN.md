@@ -297,6 +297,18 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-07: #1016, runs move off a plan under 10% left (PR #1018). The figure is the 10% the
+  Backends card already shows as low, raised from 5%, which one run could spend. A maintainer
+  decided that a run whose backend is named (`-b`, the MCP `backend` field) moves too instead of
+  warning, since agent-started runs always name one; the named model is dropped on the move.
+  Runs that stay put: `--no-switch`, backends with named accounts (their own
+  `account_reserve_percent`), and runs with retrieval on, since a knowledge version is bound to
+  its backend and model (the project server's runs among them). A `no_switch` batch attempt,
+  every eval cell among them, is not started under 10%: the cell counts as did not start, has no
+  cost, is retried by `rerun_unstarted` and is left out of setup comparisons. `wait_limit` does
+  not wait for a low window, only for remembered limits. Found on the way: #1017 (a one-model
+  limit blocks the whole claude backend) and #1019 (a retrieval-pinned run at a remembered limit
+  moves and fails).
 - 2026-11-24: #883, a version on run records and on the listed `--json` outputs (PR #1004),
   contracts C5 and C6 of #878. Run records carry `record_version` 1, read leniently: no load
   refuses an old or newer record. `show`, `show --usage`, `flow`, `batch`, `batch show`, `eval
