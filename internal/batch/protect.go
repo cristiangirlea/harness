@@ -2,8 +2,11 @@ package batch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -16,9 +19,11 @@ const (
 )
 
 type protection struct {
-	globs []string
-	fail  bool
-	base  string
+	globs   []string
+	locked  []string
+	deleted []string
+	fail    bool
+	base    string
 }
 
 func checkProtect(globs []string, mode string) error {
@@ -77,6 +82,44 @@ func changedProtected(ctx context.Context, dir string, p protection) ([]string, 
 	if len(p.globs) == 0 {
 		return nil, nil
 	}
+	return changedMatching(ctx, dir, p.base, "MDT", "all", func(name string) bool {
+		return slices.ContainsFunc(p.globs, func(g string) bool { return matchProtect(g, name) })
+	})
+}
+
+func changedLocked(ctx context.Context, dir string, p protection) ([]string, error) {
+	if len(p.locked) == 0 {
+		return nil, nil
+	}
+	changed, err := changedMatching(ctx, dir, p.base, "AMDT", "none", func(name string) bool {
+		return slices.Contains(p.locked, name)
+	})
+	if err != nil || len(p.deleted) == 0 {
+		return changed, err
+	}
+	// Git omits untracked files that an attempt recreated at paths the planner deleted.
+	root, err := openPlainRoot(dir)
+	if err != nil {
+		return changed, err
+	}
+	defer root.Close()
+	var recreated []string
+	for _, name := range p.deleted {
+		info, err := root.Lstat(filepath.FromSlash(name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return changed, err
+		}
+		if !info.IsDir() {
+			recreated = append(recreated, name)
+		}
+	}
+	return unionPaths(changed, recreated), nil
+}
+
+func changedMatching(ctx context.Context, dir, base, filter, submodules string, match func(string) bool) ([]string, error) {
 	// Agent-written config must not execute programs or redirect git.
 	g, err := newAgentGit(ctx, dir)
 	if err != nil {
@@ -84,7 +127,7 @@ func changedProtected(ctx context.Context, dir string, p protection) ([]string, 
 	}
 	defer g.close()
 	out, err := g.stdout(ctx, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
-		"--ignore-submodules=all", "--diff-filter=MDT", "--end-of-options", p.base, "--")
+		"--ignore-submodules="+submodules, "--diff-filter="+filter, "--end-of-options", base, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -93,12 +136,21 @@ func changedProtected(ctx context.Context, dir string, p protection) ([]string, 
 		if name == "" {
 			continue
 		}
-		if slices.ContainsFunc(p.globs, func(g string) bool { return matchProtect(g, name) }) {
+		if match(name) {
 			changed = append(changed, name)
 		}
 	}
 	slices.Sort(changed)
 	return changed, nil
+}
+
+func unionPaths(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	paths := append(slices.Clone(a), b...)
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 func protectGate(p protection, changed []string, err error) GateResult {
