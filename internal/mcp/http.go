@@ -228,9 +228,11 @@ func (h *HTTPHandler) serve(w http.ResponseWriter, r *http.Request, rc *http.Res
 		// Headers go out now: a long tool call must not look like a server that never answers.
 		w.WriteHeader(http.StatusOK)
 		_ = sse.send(nil)
-		quit := make(chan struct{})
-		defer close(quit)
+		quit, done := make(chan struct{}), make(chan struct{})
+		// The ticker must be gone before the handler returns: nothing may write to w after that.
+		defer func() { close(quit); <-done }()
 		go func() {
+			defer close(done)
 			tick := time.NewTicker(httpKeepalive)
 			defer tick.Stop()
 			for {

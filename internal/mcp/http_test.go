@@ -22,9 +22,10 @@ const testToken = "0123456789abcdef0123456789abcdef"
 var testClient = &http.Client{Timeout: 30 * time.Second}
 
 type httpPeer struct {
-	t   *testing.T
-	url string
-	h   *HTTPHandler
+	t     *testing.T
+	url   string
+	h     *HTTPHandler
+	close func() // stops the handler and waits for its requests; safe to call twice
 }
 
 func newHTTPPeer(t *testing.T, srv *Server) *httpPeer {
@@ -34,8 +35,11 @@ func newHTTPPeer(t *testing.T, srv *Server) *httpPeer {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(func() { h.Close(); ts.Close() })
-	return &httpPeer{t: t, url: ts.URL + "/mcp", h: h}
+	var once sync.Once
+	p := &httpPeer{t: t, url: ts.URL + "/mcp", h: h}
+	p.close = func() { once.Do(func() { h.Close(); ts.Close() }) }
+	t.Cleanup(p.close)
+	return p
 }
 
 func (p *httpPeer) request(ctx context.Context, method, session, body string, header map[string]string) *http.Response {
@@ -484,24 +488,27 @@ func TestHTTPAnIdleSessionExpires(t *testing.T) {
 }
 
 func TestHTTPEndingASessionStopsItsCalls(t *testing.T) {
-	for name, end := range map[string]func(p *httpPeer, id string){
-		"delete": func(p *httpPeer, id string) {
+	for name, end := range map[string]func(t *testing.T, p *httpPeer, id string){
+		"delete": func(t *testing.T, p *httpPeer, id string) {
 			if r := p.request(context.Background(), http.MethodDelete, id, "", nil); r.StatusCode != http.StatusNoContent {
 				t.Fatalf("DELETE: status %d", r.StatusCode)
 			}
 		},
-		"eviction": func(p *httpPeer, _ string) {
-			setFor(t, &maxHTTPSessions, 1)
+		"eviction": func(_ *testing.T, p *httpPeer, _ string) {
 			p.initialize(`{}`)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "eviction" {
+				// Set before the server starts, so it is restored only after the server's handlers end.
+				setFor(t, &maxHTTPSessions, 1)
+			}
 			started, stopped := make(chan struct{}), make(chan struct{})
 			p := newHTTPPeer(t, slowServer(started, stopped))
 			id := p.initialize(`{}`)
 			p.startCall(id, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait"}}`)
 			waitFor(t, started, "the tool did not start")
-			end(p, id)
+			end(t, p, id)
 			waitFor(t, stopped, "the session ended but its call kept running")
 		})
 	}
@@ -700,8 +707,10 @@ func TestHTTPDeleteBeforeDispatchNeverStartsTheCall(t *testing.T) {
 			id := p.initialize(`{}`)
 			reached, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
-			t.Cleanup(func() { once.Do(func() { close(release) }) })
 			setFor(t, &httpBeforeHandle, func() { close(reached); <-release })
+			// Cleanups run newest first: free the paused request, wait for the handlers, then restore the hook.
+			t.Cleanup(p.close)
+			t.Cleanup(func() { once.Do(func() { close(release) }) })
 			answer := make(chan *http.Response, 1)
 			go func() {
 				req, _ := http.NewRequest(http.MethodPost, p.url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wait"}}`))
