@@ -266,7 +266,8 @@ func (s *taskRun) planStage(task agent.Task, p *PlanSpec) (err error) {
 		}
 		result.Result = agent.Run(s.ctx, b, task, rec.Event)
 		defer func() {
-			if err != nil {
+			// A tree whose hidden files are missing is kept as it is, as attempts keep theirs.
+			if err != nil && hideErr == nil {
 				err = errors.Join(err, s.saveFailedPlan(task.Dir, ignore))
 			}
 		}()

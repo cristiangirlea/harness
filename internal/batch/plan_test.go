@@ -23,7 +23,7 @@ func TestPlanStage(t *testing.T) {
 	for _, mode := range []string{WorktreesFresh, WorktreesSlots} {
 		for _, scenario := range []string{"commit", "noop", "locked", "recreated", "report", "retry", "continued",
 			"staged-plan", "failed", "missing", "blank", "hide", "hidden-new", "hidden-recreated", "protect", "protect-both",
-			"moved", "ignore", "ignore-edited", "symlink", "reset"} {
+			"moved", "ignore", "ignore-edited", "symlink", "hidden-restore", "dotdir-link", "reset"} {
 			t.Run(mode+"/"+scenario, func(t *testing.T) {
 				dir := initRepo(t)
 				if scenario == "ignore" {
@@ -36,7 +36,18 @@ func TestPlanStage(t *testing.T) {
 					git(t, dir, "add", "-f", ".hrn/.gitignore")
 					git(t, dir, "commit", "-m", "track ignore file")
 				}
-				if scenario == "symlink" {
+				outside := t.TempDir()
+				if scenario == "hidden-restore" {
+					if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, "sub", "hidden.txt"), []byte("held out"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					git(t, dir, "add", "--", "sub/hidden.txt")
+					git(t, dir, "commit", "-m", "add hidden file")
+				}
+				if scenario == "symlink" || scenario == "hidden-restore" || scenario == "dotdir-link" {
 					link := filepath.Join(t.TempDir(), "probe")
 					if err := os.Symlink(filepath.Join(dir, "README.md"), link); err != nil {
 						if runtime.GOOS == "windows" {
@@ -61,6 +72,23 @@ func TestPlanStage(t *testing.T) {
 						return agent.Result{Status: agent.StatusError, Error: "planner crashed"}
 					}
 					planPath := filepath.Join(task.Dir, ".hrn", "plan.md")
+					switch scenario {
+					case "hidden-restore":
+						// A parent swapped for a link out of the worktree makes putting the hidden file back fail.
+						if err := os.RemoveAll(filepath.Join(task.Dir, "sub")); err != nil {
+							problem = err
+						}
+						if err := os.Symlink(outside, filepath.Join(task.Dir, "sub")); err != nil {
+							problem = err
+						}
+					case "dotdir-link":
+						if err := os.RemoveAll(filepath.Join(task.Dir, ".hrn")); err != nil {
+							problem = err
+						}
+						if err := os.Symlink(outside, filepath.Join(task.Dir, ".hrn")); err != nil {
+							problem = err
+						}
+					}
 					if scenario == "symlink" {
 						if err := os.Symlink(filepath.Join(task.Dir, "README.md"), planPath); err != nil {
 							problem = err
@@ -194,6 +222,9 @@ func TestPlanStage(t *testing.T) {
 				if scenario == "hide" || scenario == "hidden-new" || scenario == "hidden-recreated" {
 					spec.Hide = []string{"README.*"}
 				}
+				if scenario == "hidden-restore" {
+					spec.Hide = []string{"sub/*"}
+				}
 				if scenario == "protect" {
 					spec.Protect, spec.ProtectMode = []string{"**/*_test.go"}, ProtectFail
 				}
@@ -246,6 +277,7 @@ func TestPlanStage(t *testing.T) {
 					"failed": "planner crashed", "missing": "reading .hrn/plan.md", "blank": "is empty",
 					"hidden-new": "README.extra", "hidden-recreated": "README.md", "moved": "planner moved HEAD or the task branch",
 					"ignore": "Git change under .hrn/", "ignore-edited": "Git change under .hrn/", "symlink": "must be a regular file",
+					"hidden-restore": "putting the hidden files back", "dotdir-link": "plain directory",
 				}
 				if want, failure := failures[scenario]; failure {
 					if got.Status != StatusError || len(got.Attempts) != 0 || p.Commit != "" ||
@@ -256,6 +288,17 @@ func TestPlanStage(t *testing.T) {
 					case "failed":
 						if got.Commit != "" || git(t, dir, "rev-parse", got.Branch) != base {
 							t.Fatalf("planner failure without edits created a commit: %+v", got)
+						}
+					case "hidden-restore":
+						if got.Commit != "" || git(t, dir, "rev-parse", got.Branch) != base || strings.Contains(got.Error, "saving failed plan") {
+							t.Fatalf("a tree missing its hidden files was committed: %+v", got)
+						}
+						if mode == WorktreesSlots && !strings.Contains(got.Error, "slot 1 kept") {
+							t.Fatalf("a slot missing its hidden files was given back: %+v", got)
+						}
+					case "dotdir-link":
+						if names, err := os.ReadDir(outside); err != nil || len(names) != 1 || names[0].Name() != "plan.md" {
+							t.Fatalf("plan stage wrote outside the worktree: %v, %v", names, err)
 						}
 					case "missing", "blank", "ignore", "ignore-edited", "hidden-recreated", "symlink":
 						if got.Commit == "" || git(t, dir, "rev-parse", got.Branch) != got.Commit ||
