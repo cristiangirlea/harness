@@ -61,6 +61,37 @@ The server refuses `allow_dangerous` on `run` and `batch`, and leaves it out of 
 arguments, unless it was started with `--allow-dangerous-runs`: the host that calls it is
 an agent, and lifting [the guard](permissions.md#the-guard-for-every-backend) is yours to decide.
 
+#### One server for every session (`--http`)
+
+Over stdio each host session starts its own `hrn mcp`. With many sessions open on one machine,
+`--http` runs a single server that all of them reach over MCP Streamable HTTP:
+
+```bash
+hrn mcp --dir /path/to/project --http 127.0.0.1:8745 --token-file ~/.config/hrn-mcp.token
+claude mcp add-json hrn '{"type":"http","url":"http://127.0.0.1:8745/mcp","headers":{"Authorization":"Bearer <token>"}}'
+```
+
+- The address must be loopback (`127.0.0.1`, `::1` or `localhost`); anything else is refused.
+- The token file holds one token of at least 32 visible ASCII characters; a trailing line break
+  is allowed. Every request must send `Authorization: Bearer <token>`, or it gets 401. Keep the
+  file readable by your account only.
+- A `Host` or `Origin` other than loopback gets 403, so a web page cannot reach the server
+  through a DNS name that points at 127.0.0.1.
+- Sessions follow the protocol: `initialize` returns `Mcp-Session-Id`, later requests must send
+  it (400 without, 404 for an unknown or ended one), and `DELETE` ends a session. `GET` gets 405:
+  there is no server-initiated stream.
+- A request's progress and any question a tool asks the client (elicitation) travel on that
+  request's SSE response; a client that accepts only `application/json` gets the answer alone,
+  and a tool that needs to ask it fails at once.
+- `notifications/cancelled`, or the client closing the request, cancels the tool call.
+- One JSON-RPC message per request (no batches), at most 4 MiB.
+- `--http` cannot be combined with `--allow-dangerous-runs`: a server every session shares never
+  accepts `allow_dangerous`. Everything else is as on stdio, including `batch` gate commands,
+  which run as you: anyone holding the token can ask for them.
+- `localhost` is bound as `127.0.0.1`. A body upload and each write to a stream have 30 seconds;
+  a client that stops reading cancels its call. Sessions idle for 24 hours end, and past 256
+  open sessions the least recently used one ends; ending a session cancels its running calls.
+
 Tool results are limited to 128 KiB of encoded JSON. Larger results return a
 `result_too_large` tool error with the size, limit and a hint; for `show`, pass
 `"events": false`, or run `hrn show <run id>` in a terminal for the full replay.

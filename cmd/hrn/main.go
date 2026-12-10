@@ -87,9 +87,11 @@ Usage:
                                  spoken commands; serves hrn watch on loopback unless one already does;
                                  --voice as for hrn watch
   hrn bot stats                   your level, this week's experience and your badges, from hrn's records
-  hrn mcp [--dir PATH] [--allow-dangerous-runs] [--retrieval-profile FILE]
+  hrn mcp [--dir PATH] [--allow-dangerous-runs] [--retrieval-profile FILE] [--http HOST:PORT --token-file FILE]
                                  serve hrn as an MCP server on stdio; --dir is the default workspace (default: current
-                                 directory); allow_dangerous is refused unless --allow-dangerous-runs is given
+                                 directory); allow_dangerous is refused unless --allow-dangerous-runs is given;
+                                 --http serves Streamable HTTP at /mcp on a loopback address instead, to clients
+                                 sending "Authorization: Bearer" with the token in --token-file
   hrn batch [flags] <tasks.json>  run tasks in parallel, each in its own git worktree, with gates and retries
   hrn batch show [--json] <id>    reprint a batch's table, while it runs or afterwards
   hrn batch diff <id> <task-id>   what one task changed, as a diff on stdout
@@ -1058,6 +1060,8 @@ func cmdMCP(args []string) error {
 	// Only the operator may lift the calling agent's guard, never a tool call.
 	dangerous := fs.Bool("allow-dangerous-runs", false, "")
 	profile := fs.String("retrieval-profile", "", "Project-scoped retrieval profile JSON (no credentials).")
+	httpAddr := fs.String("http", "", "")
+	tokenFile := fs.String("token-file", "", "")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -1070,6 +1074,23 @@ func cmdMCP(args []string) error {
 	}
 	if *profile != "" && *dangerous {
 		return fmt.Errorf("--retrieval-profile cannot be combined with --allow-dangerous-runs")
+	}
+	if *httpAddr == "" && *tokenFile != "" {
+		return errors.New("--token-file needs --http")
+	}
+	if *httpAddr != "" && *tokenFile == "" {
+		return errors.New("--http needs --token-file: every request must carry its token")
+	}
+	// A server every session shares never lifts the calling agent's guard.
+	if *httpAddr != "" && *dangerous {
+		return errors.New("--http cannot be combined with --allow-dangerous-runs")
+	}
+	var token string
+	if *httpAddr != "" {
+		var err error
+		if token, err = readMCPToken(*tokenFile); err != nil {
+			return err
+		}
 	}
 	newServer := hrnmcp.NewServer
 	if *dangerous {
@@ -1089,6 +1110,13 @@ func cmdMCP(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	if *httpAddr != "" {
+		ln, err := listenLoopback(*httpAddr)
+		if err != nil {
+			return err
+		}
+		return serveMCPHTTP(ctx, server, ln, token, abs)
+	}
 	fmt.Fprintln(os.Stderr, "hrn mcp: serving on stdio, workspace", abs)
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
 		return err

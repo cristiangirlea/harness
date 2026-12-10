@@ -1,0 +1,154 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writeTokenFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestMCPHTTPRefusesAnOpenAddressOrAWeakToken(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	dir := t.TempDir()
+	good := writeTokenFile(t, strings.Repeat("a", 32)+"\n")
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"http without a token":   {[]string{"--http", "127.0.0.1:0"}, "--http needs --token-file"},
+		"token without http":     {[]string{"--token-file", good}, "--token-file needs --http"},
+		"every interface":        {[]string{"--http", ":0", "--token-file", good}, "loopback"},
+		"unspecified address":    {[]string{"--http", "0.0.0.0:0", "--token-file", good}, "loopback"},
+		"a name":                 {[]string{"--http", "example.invalid:0", "--token-file", good}, "loopback"},
+		"no port":                {[]string{"--http", "127.0.0.1", "--token-file", good}, "--http"},
+		"missing token file":     {[]string{"--http", "127.0.0.1:0", "--token-file", filepath.Join(dir, "none")}, "--token-file"},
+		"empty token file":       {[]string{"--http", "127.0.0.1:0", "--token-file", writeTokenFile(t, "")}, "at least 32"},
+		"short token":            {[]string{"--http", "127.0.0.1:0", "--token-file", writeTokenFile(t, "short")}, "at least 32"},
+		"token with a space":     {[]string{"--http", "127.0.0.1:0", "--token-file", writeTokenFile(t, strings.Repeat("a", 20)+" "+strings.Repeat("b", 20))}, "at least 32"},
+		"two lines":              {[]string{"--http", "127.0.0.1:0", "--token-file", writeTokenFile(t, strings.Repeat("a", 32)+"\n"+strings.Repeat("b", 32))}, "at least 32"},
+		"with dangerous runs on": {[]string{"--http", "127.0.0.1:0", "--token-file", good, "--allow-dangerous-runs"}, "--allow-dangerous-runs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := cmdMCP(append([]string{"--dir", dir}, tc.args...))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), strings.Repeat("a", 32)) {
+				t.Fatal("the error printed the token")
+			}
+		})
+	}
+}
+
+func TestMCPHTTPServesHrnsToolsToAClientWithTheToken(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	token := strings.Repeat("c", 40)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperMCPFlags$", "--", "--dir", t.TempDir(), "--http", "127.0.0.1:0", "--token-file", writeTokenFile(t, token+"\r\n"))
+	cmd.Env = append(os.Environ(), "HRN_TEST_MCP_FLAGS=1", "HRN_GUARDED=")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	found := make(chan string, 1)
+	go func() {
+		addr := regexp.MustCompile(`serving on (http://127\.0\.0\.1:\d+/mcp)`)
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			if m := addr.FindStringSubmatch(sc.Text()); m != nil {
+				found <- m[1]
+				break
+			}
+		}
+		_, _ = io.Copy(io.Discard, stderr)
+	}()
+	var url string
+	select {
+	case url = <-found:
+	case <-time.After(30 * time.Second):
+		t.Fatal("hrn mcp --http did not say where it serves")
+	}
+
+	post := func(auth, session, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+		req.Header.Set("Accept", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	if resp := post("", "", initialize); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no token: status %d, want 401", resp.StatusCode)
+	}
+	resp := post("Bearer "+token, "", initialize)
+	resp.Body.Close()
+	session := resp.Header.Get("Mcp-Session-Id")
+	if resp.StatusCode != http.StatusOK || session == "" {
+		t.Fatalf("initialize: status %d, session %q", resp.StatusCode, session)
+	}
+	resp = post("Bearer "+token, session, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	defer resp.Body.Close()
+	var list struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Result.Tools {
+		if tool.Name == "run" {
+			return
+		}
+	}
+	t.Fatalf("hrn's run tool is not offered over HTTP: %+v", list.Result.Tools)
+}
+
+func TestMCPHTTPBindsLocalhostAsTheLoopbackAddress(t *testing.T) {
+	ln, err := listenLoopback("LocalHost:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if got := ln.Addr().(*net.TCPAddr).IP.String(); got != "127.0.0.1" {
+		t.Fatalf("bound %s, want 127.0.0.1", got)
+	}
+	for _, addr := range []string{"[::1%1]:0", "[::]:0", "10.0.0.1:0"} {
+		if ln, err := listenLoopback(addr); err == nil {
+			ln.Close()
+			t.Errorf("%s was accepted", addr)
+		}
+	}
+}
