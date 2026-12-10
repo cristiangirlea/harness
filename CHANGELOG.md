@@ -9,6 +9,10 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 
 ### Added
 
+- `hrn mcp --http ADDR --token-file FILE` serves hrn's MCP tools over Streamable HTTP on loopback,
+  so one process serves every session on a machine instead of one per session over stdio. Every
+  request needs the bearer token; a non-loopback `Host` or `Origin` gets 403, and the shared server
+  refuses `--allow-dangerous-runs`.
 - Batches can plan before they implement: `plan` on a batch spec or task names a backend that
   writes each task's requirements and its tests first, committed as `<id>: plan`. Another backend
   then implements against that plan, cannot change the planned test files without failing the

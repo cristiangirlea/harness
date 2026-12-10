@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-10: #1023, `hrn mcp --http` (PR #1025). One loopback server for every session, so a
+  machine with many sessions open runs one hrn instead of one each. It speaks the 2025-06-18
+  Streamable HTTP revision: clients that first try the stateless 2026-07-28 one get a 400 and fall
+  back to `initialize`. A bearer token from a file on every request, loopback `Host` and `Origin`
+  only, no `--allow-dangerous-runs`. A call without `dir` runs in the server's `--dir`, and runs
+  inherit the server's environment, not the calling session's. Each stream's keep-alive goroutine
+  is joined before its handler returns, so nothing writes to a finished response.
 - 2026-12-10: #1024, a plan stage on batch tasks (PR #1026). One backend plans and writes the
   tests, another implements, so a strong backend can do the thinking and a cheaper or local one
   the typing. The planner runs in `auto` mode with the task's `hide` globs, writes the ignored
