@@ -72,8 +72,12 @@ A batch attempt that retried its backend after an infrastructure error carries `
 the delay it waited first (`"5s"`); it is omitted otherwise, and in older records. A run's
 `task.json` keeps `wait_limit` when it was set.
 
-A batch attempt with `protect` globs carries an optional `protected` list: the
-protected files it changed or removed against the batch's base, as slash paths.
+A batch task with a [plan stage](batches.md#a-plan-stage) has an optional `plan` record
+with the planner backend, `run_id`, run `result`, plan `commit`, locked `files` and any
+`error`. The plan commit becomes the base for its attempts. Older records omit `plan`.
+
+A batch attempt with protected or locked files carries an optional `protected` list
+of changed paths, relative to the repository, compared with the task base.
 Under `protect_mode: fail` the attempt also has a failed gate named `protect ...`, marked
 `guard: true` so a user gate with a similar command is never taken for it.
 Records without the field still load. See [Batches](batches.md#batches).

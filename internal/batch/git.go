@@ -43,13 +43,28 @@ func checkClean(ctx context.Context, root string) error {
 		strings.Join(shown, "\n  "), more)
 }
 
-// Commit despite cancellation to leave a consistent branch; note says why off-branch work must stay in the worktree.
 func commitChanges(wt, branch, message string) (sha, note string, err error) {
+	return commitWorktree(wt, branch, message, commitAttempt)
+}
+
+type commitMode int
+
+const (
+	commitAttempt commitMode = iota
+	commitPlanner
+	commitPlannedAttempt
+)
+
+// Commit despite cancellation to leave a consistent branch; note says why off-branch work must stay in the worktree.
+func commitWorktree(wt, branch, message string, mode commitMode) (sha, note string, err error) {
 	ref, err := branchRef(branch)
 	if err != nil && branch != "" {
 		return "", "", err
 	}
 	if _, err := os.Stat(wt); err != nil {
+		if mode != commitAttempt {
+			return "", "", err
+		}
 		return "", "", nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -59,7 +74,11 @@ func commitChanges(wt, branch, message string) (sha, note string, err error) {
 		return "", "", err
 	}
 	defer g.close()
-	status, err := g.stdout(ctx, "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all")
+	statusArgs := []string{"status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all"}
+	if mode != commitAttempt {
+		statusArgs = append(statusArgs, "--untracked-files=all")
+	}
+	status, err := g.stdout(ctx, statusArgs...)
 	if err != nil {
 		return "", "", err
 	}
@@ -76,7 +95,7 @@ func commitChanges(wt, branch, message string) (sha, note string, err error) {
 				where = "HEAD is on branch " + head
 			}
 			where += ", not the task's branch " + branch
-			if status != "" {
+			if status != "" || mode != commitAttempt {
 				return "", "work left uncommitted in the worktree: " + where, nil
 			}
 			refs, err := g.stdout(ctx, "for-each-ref", "--format=%(refname) %(objectname)", "--", ref)
@@ -101,21 +120,43 @@ func commitChanges(wt, branch, message string) (sha, note string, err error) {
 			}
 		}
 	}
-	if status == "" {
+	if mode == commitPlannedAttempt {
+		tracked, err := g.stdout(ctx, "ls-files", "-z", "--", ":(icase,literal).hrn/plan.md")
+		if err != nil {
+			return "", "", err
+		}
+		if tracked != "" {
+			return "", "the plan file must stay untracked: .hrn/plan.md", nil
+		}
+	}
+	if status == "" && mode != commitPlanner {
 		return "", "", nil
 	}
 	// Stage reported paths: add -A ignores diff.ignoreSubmodules.
 	var paths []string
 	for _, entry := range strings.Split(status, "\x00") {
 		if len(entry) > 3 {
-			paths = append(paths, entry[3:])
+			name := entry[3:]
+			switch {
+			case mode == commitPlanner && (strings.EqualFold(name, ".hrn") || strings.HasPrefix(strings.ToLower(name), ".hrn/")):
+				return "", "", fmt.Errorf("plan stage left a Git change under .hrn/: %q", name)
+			case mode == commitPlannedAttempt && strings.EqualFold(name, ".hrn/plan.md"):
+				return "", "the plan file must stay ignored: .hrn/plan.md", nil
+			}
+			paths = append(paths, name)
 		}
 	}
-	if _, err := g.in(ctx, strings.Join(paths, "\x00"),
-		"--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-		return "", "", err
+	if len(paths) > 0 {
+		if _, err := g.in(ctx, strings.Join(paths, "\x00"),
+			"--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return "", "", err
+		}
 	}
-	if _, err := g.out(ctx, "commit", "-q", "-m", message); err != nil {
+	args := []string{"commit", "-q", "-m", message}
+	if mode == commitPlanner {
+		args = append(args, "--allow-empty")
+	}
+	if _, err := g.out(ctx, args...); err != nil {
 		return "", "", err
 	}
 	sha, err = g.out(ctx, "rev-parse", "HEAD")
