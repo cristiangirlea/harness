@@ -333,6 +333,9 @@ func printBatch(r *renderer, res batch.Result) {
 			line += r.c(dim, " · agent committed")
 		}
 		r.Line(line)
+		if t.Plan != nil {
+			r.Line("    " + printable(t.Plan.Summary()))
+		}
 		for i, att := range t.Attempts {
 			if att.Backoff > 0 {
 				r.Line(fmt.Sprintf("    attempt %d: retried on %s after a %s backoff, attempt %d having ended with an error", i+1, att.Backend, att.Backoff, i))

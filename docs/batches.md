@@ -193,6 +193,43 @@ Hiding is not a sandbox: the files stay in git's object store, so an agent that 
 git can still read them with `git show`. Tell the agent not to run git, or use a mode
 that does not allow it.
 
+### A plan stage
+
+Set `plan` on the batch spec to run a planner before each task's first implementation
+attempt. A task's `plan` replaces the spec's entire object. Use `"plan": {"off": true}`
+on a task to skip planning. An enabled plan requires a backend. It can also set
+`model`, `effort`, and `prompt`, which adds guidance after the planner instructions.
+A task with an enabled plan cannot use `retry_k` of 2 or more.
+
+```json
+{
+  "backend": "api",
+  "plan": {"backend": "codex"},
+  "gate": ["go test ./..."],
+  "tasks": [{"id": "fix-x", "prompt": "Fix the boundary condition."}]
+}
+```
+
+The planner runs in `auto` mode in the task worktree. It writes the requirements,
+function contracts and test outline to the ignored `.hrn/plan.md`, and writes the tests
+in the repository's test files. The task's `hide` globs also apply to the planner, and
+changes to matching paths fail the plan stage. A failed planner or a missing or empty plan
+file ends the task before any implementation attempts. When the planner leaves the task
+branch and its tip in place, hrn saves leftover work in an `<id>: plan (failed)` commit
+if there are changes. hrn removes the plan file when the task ends.
+
+The `<id>: plan` commit becomes the task base for its attempts and fresh retries. Before
+each attempt, hrn restores the plan file and tells the implementer to follow it in order.
+The files changed by the planner are locked by exact path against the plan commit, and
+changes fail the protect gate. Other protected paths keep their configured
+`protect_mode`. The plan record reports planner changes matching the task's `protect` globs
+under `protected`. Those changes leave the plan stage's verdict unchanged in every protect
+mode. A passing branch includes the plan commit even if implementation leaves
+no further changes. The batch record, `hrn batch show` and `hrn flow` include the plan
+stage and its run ID.
+
+### Best-of-k retries
+
 Set `"retry_k": 3` on the spec or a task to try different brief additions after a
 failed task. Values from 2 to 5 are accepted; a task value overrides the spec.
 After the ordinary attempts fail, the task backend proposes additions, and each

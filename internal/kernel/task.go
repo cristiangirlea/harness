@@ -43,6 +43,8 @@ type Task struct {
 
 	// FixRound requests one commit for continuation fixes.
 	FixRound bool `json:"-"`
+	// NoCommit leaves the commit to the caller.
+	NoCommit bool `json:"-"`
 
 	// Approve defaults to denial when nil.
 	Approve func(ApprovalRequest) bool `json:"-"`

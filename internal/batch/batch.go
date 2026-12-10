@@ -72,7 +72,7 @@ func Run(ctx context.Context, spec Spec, notify func(Event)) (Result, error) {
 			return Result{}, err
 		}
 		if _, err := os.Stat(filepath.Join(root, ".hrn", ".gitignore")); err != nil {
-			_ = os.WriteFile(filepath.Join(root, ".hrn", ".gitignore"), []byte("*\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(root, ".hrn", ".gitignore"), []byte(hrnIgnoreContents), 0o644)
 		}
 	}
 
