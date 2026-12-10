@@ -212,14 +212,19 @@ A task with an enabled plan cannot use `retry_k` of 2 or more.
 
 The planner runs in `auto` mode in the task worktree. It writes the requirements,
 function contracts and test outline to the ignored `.hrn/plan.md`, and writes the tests
-in the repository's test files. A failed planner or a missing or empty plan file ends the
-task with an error before any implementation attempts.
+in the repository's test files. The task's `hide` globs also apply to the planner, and
+changes to matching paths fail the plan stage. A failed planner or a missing or empty plan
+file ends the task before any implementation attempts. When the planner leaves the task
+branch and its tip in place, hrn saves leftover work in an `<id>: plan (failed)` commit
+if there are changes. hrn removes the plan file when the task ends.
 
 The `<id>: plan` commit becomes the task base for its attempts and fresh retries. Before
 each attempt, hrn restores the plan file and tells the implementer to follow it in order.
 The files changed by the planner are locked by exact path against the plan commit, and
 changes fail the protect gate. Other protected paths keep their configured
-`protect_mode`. A passing branch includes the plan commit even if implementation leaves
+`protect_mode`. The plan record reports planner changes matching the task's `protect` globs
+under `protected`. Those changes leave the plan stage's verdict unchanged in every protect
+mode. A passing branch includes the plan commit even if implementation leaves
 no further changes. The batch record, `hrn batch show` and `hrn flow` include the plan
 stage and its run ID.
 

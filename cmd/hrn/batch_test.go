@@ -605,3 +605,29 @@ func TestBatchShowSaysAnAttemptWasBackedOff(t *testing.T) {
 		t.Errorf("table does not say the backoff: %s", table.String())
 	}
 }
+
+func TestBatchShowPrintsPlan(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	res := batch.Result{ID: "with-plan", Tasks: []batch.TaskResult{{ID: "one", Status: batch.StatusPass,
+		Plan: &batch.PlanResult{Backend: "planner", RunID: "plan-run", Commit: "1234567890", Files: []string{"example_test.go"},
+			Result: agent.Result{Status: agent.StatusOK}},
+	}}}
+	if err := batch.SaveResult(res); err != nil {
+		t.Fatal(err)
+	}
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	old := os.Stdout
+	os.Stdout = wr
+	defer func() { os.Stdout = old }()
+	code, showErr := cmdBatchShow([]string{res.ID})
+	_ = wr.Close()
+	out, err := io.ReadAll(rd)
+	if err != nil || showErr != nil || code != 0 ||
+		!strings.Contains(string(out), "plan: planner · ok · run plan-run · commit 1234567 · 1 files locked") {
+		t.Fatalf("batch show = %d, %v, %v, %s", code, showErr, err, out)
+	}
+}

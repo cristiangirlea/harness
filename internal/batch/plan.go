@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,12 +27,13 @@ type PlanSpec struct {
 }
 
 type PlanResult struct {
-	Backend string       `json:"backend,omitempty"`
-	RunID   string       `json:"run_id,omitempty"`
-	Result  agent.Result `json:"result"`
-	Commit  string       `json:"commit,omitempty"`
-	Files   []string     `json:"files,omitempty"`
-	Error   string       `json:"error,omitempty"`
+	Backend   string       `json:"backend,omitempty"`
+	RunID     string       `json:"run_id,omitempty"`
+	Result    agent.Result `json:"result"`
+	Commit    string       `json:"commit,omitempty"`
+	Files     []string     `json:"files,omitempty"`
+	Protected []string     `json:"protected,omitempty"`
+	Error     string       `json:"error,omitempty"`
 }
 
 const plannerInstructions = "\n\nYou are the planner. Another model will implement this change. Do not implement it.\n" +
@@ -74,6 +77,13 @@ func (t Task) planFor(spec *Spec) *PlanSpec {
 
 const hrnIgnoreContents = "*\n"
 
+var errPlannerMoved = errors.New("planner moved HEAD or the task branch")
+
+func planMetadataPath(name string) bool {
+	name = strings.ToLower(name)
+	return name == ".hrn" || strings.HasPrefix(name, ".hrn/")
+}
+
 func openPlanDir(dir string) (*os.Root, error) {
 	root, err := openPlainRoot(dir)
 	if err != nil {
@@ -108,6 +118,38 @@ func writePlanFile(root *os.Root, name string, data []byte) error {
 	}
 	_, err = file.Write(data)
 	return errors.Join(err, file.Close())
+}
+
+func removePlanFile(dir string) error {
+	root, err := openPlanDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove("plan.md"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func restorePlanIgnore(dir string, data []byte) error {
+	root, err := openPlanDir(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if info, err := root.Lstat(".gitignore"); err == nil && info.Mode().IsRegular() {
+		if prior, err := readWithin(root, ".gitignore", int64(len(data))); err == nil && string(prior) == string(data) {
+			return nil
+		}
+	}
+	if err := root.Remove(".gitignore"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writePlanFile(root, ".gitignore", data)
 }
 
 // Remove a stale plan before planning and replace any edits to it before the next attempt.
@@ -169,6 +211,15 @@ func (s *taskRun) planStage(task agent.Task, p *PlanSpec) (err error) {
 	if err := putPlan(s.ctx, task.Dir, nil); err != nil {
 		return fmt.Errorf("preparing .hrn/plan.md: %w", err)
 	}
+	root, err := openPlanDir(task.Dir)
+	if err != nil {
+		return err
+	}
+	ignore, err := readWithin(root, ".gitignore", 64<<20)
+	root.Close()
+	if err != nil {
+		return fmt.Errorf("reading .hrn/.gitignore: %w", err)
+	}
 	b, err := agent.Get(p.Backend)
 	if err != nil {
 		return err
@@ -205,16 +256,44 @@ func (s *taskRun) planStage(task agent.Task, p *PlanSpec) (err error) {
 	if turnDefault {
 		rec.Event(agent.Event{Time: time.Now(), Kind: agent.EventInfo, Text: resolve.TurnDefaultInfo})
 	}
-	result.Result = agent.Run(s.ctx, b, task, rec.Event)
+	hide := firstList(s.t.Hide, s.spec.Hide)
+	hidden, hideErr := hideFiles(s.ctx, task.Dir, s.base, hide)
+	if hideErr != nil {
+		result.Result = agent.Result{Backend: b.Name(), Status: agent.StatusError, Error: "the files to hide could not be removed"}
+	} else {
+		if len(hide) > 0 {
+			s.notify(Event{Task: s.t.ID, Kind: "info", Text: fmt.Sprintf("hid %d files from the planner", hidden.count())})
+		}
+		result.Result = agent.Run(s.ctx, b, task, rec.Event)
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.saveFailedPlan(task.Dir, ignore))
+			}
+		}()
+	}
+	recreated, err := recreatedHidden(hidden)
+	if restoreErr := hidden.restore(); restoreErr != nil {
+		hideErr = errors.Join(hideErr, fmt.Errorf("putting the hidden files back: %w", restoreErr))
+	}
+	hideErr = errors.Join(hideErr, err)
 	closeErr := rec.Close(result.Result)
+	if hideErr != nil {
+		return fmt.Errorf("hide: %w", hideErr)
+	}
+	if err := s.checkPlannerTip(task.Dir); err != nil {
+		return err
+	}
 	if result.Result.Status != agent.StatusOK {
 		return fmt.Errorf("planner ended with %s: %s", result.Result.Status, result.Result.Error)
+	}
+	if err := s.ctx.Err(); err != nil {
+		return err
 	}
 	if closeErr != nil {
 		return errors.New(runlog.CloseMessage(closeErr))
 	}
 
-	root, err := openPlanDir(task.Dir)
+	root, err = openPlanDir(task.Dir)
 	if err != nil {
 		return err
 	}
@@ -234,45 +313,100 @@ func (s *taskRun) planStage(task agent.Task, p *PlanSpec) (err error) {
 		return errors.New(".hrn/plan.md is empty")
 	}
 
-	tips, err := gitTips(task.Dir, s.tr.Branch)
-	if err != nil {
-		return err
-	}
-	if tips != s.base+" "+s.base {
-		return errors.New("planner moved HEAD or the task branch")
-	}
-	sha, note, err := commitWorktree(task.Dir, s.tr.Branch, s.t.ID+": plan", commitPlanner)
+	protect := firstList(s.t.Protect, s.spec.Protect)
+	var files, deleted, protected []string
+	// Check the tree that will be committed so rejected changes can be saved as a failed plan.
+	sha, note, err := commitWorktreeChecked(task.Dir, s.tr.Branch, s.t.ID+": plan", commitPlanner, func(ctx context.Context, g *agentGit) error {
+		names, err := g.stdout(ctx, "diff", "--cached", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+			"--ignore-submodules=none", "--end-of-options", s.base, "--")
+		if err != nil {
+			return fmt.Errorf("listing planned files: %w", err)
+		}
+		var hiddenChanges []string
+		if names != "" {
+			fields := strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
+			if len(fields)%2 != 0 {
+				return errors.New("invalid Git output while listing planned files")
+			}
+			for i := 0; i < len(fields); i += 2 {
+				name := fields[i+1]
+				if planMetadataPath(name) {
+					return fmt.Errorf("plan stage left a Git change under .hrn/: %q", name)
+				}
+				files = append(files, name)
+				if fields[i] == "D" {
+					deleted = append(deleted, name)
+				}
+				if slices.ContainsFunc(protect, func(glob string) bool { return matchProtect(glob, name) }) {
+					protected = append(protected, name)
+				}
+				if slices.ContainsFunc(hide, func(glob string) bool { return matchProtect(glob, name) }) {
+					hiddenChanges = append(hiddenChanges, name)
+				}
+			}
+		}
+		if paths := unionPaths(hiddenChanges, recreated); len(paths) > 0 {
+			return fmt.Errorf("planner changed hidden paths: %s", strings.Join(paths, ", "))
+		}
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("committing planned files: %w", err)
 	}
 	if sha == "" {
 		return fmt.Errorf("could not create plan commit: %s", firstOf(note, "worktree missing"))
 	}
-	result.Commit = sha
-	g, err := newAgentGit(s.ctx, task.Dir)
+	result.Commit, result.Files, result.Protected = sha, files, protected
+	if len(result.Protected) > 0 {
+		s.notify(Event{Task: s.t.ID, Kind: "gate", Text: "! protected files changed: " + strings.Join(result.Protected, ", ")})
+	}
+	s.taskBase, s.planText, s.planDeleted = sha, data, deleted
+	return nil
+}
+
+func recreatedHidden(hidden *hiddenFiles) ([]string, error) {
+	if hidden == nil {
+		return nil, nil
+	}
+	var paths []string
+	for _, file := range hidden.files {
+		if _, err := hidden.root.Lstat(filepath.FromSlash(file.name)); err == nil {
+			paths = append(paths, file.name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking hidden path %q: %w", file.name, err)
+		}
+	}
+	return paths, nil
+}
+
+func (s *taskRun) checkPlannerTip(dir string) error {
+	tips, err := readGitTips(dir, s.tr.Branch, true)
 	if err != nil {
 		return err
 	}
-	defer g.close()
-	names, err := g.stdout(s.ctx, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
-		"--ignore-submodules=none", "--end-of-options", s.base, sha, "--")
-	if err != nil {
-		return fmt.Errorf("listing planned files: %w", err)
+	if tips != s.base+" "+s.base {
+		return errPlannerMoved
 	}
-	if names != "" {
-		fields := strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
-		if len(fields)%2 != 0 {
-			return errors.New("invalid Git output while listing planned files")
-		}
-		for i := 0; i < len(fields); i += 2 {
-			result.Files = append(result.Files, fields[i+1])
-			if fields[i] == "D" {
-				s.planDeleted = append(s.planDeleted, fields[i+1])
-			}
-		}
-	}
-	s.taskBase, s.planText = sha, data
 	return nil
+}
+
+func (s *taskRun) saveFailedPlan(dir string, ignore []byte) error {
+	if err := s.checkPlannerTip(dir); err != nil {
+		if errors.Is(err, errPlannerMoved) {
+			return nil
+		}
+		return err
+	}
+	var restoreErr error
+	if err := restorePlanIgnore(dir, ignore); err != nil {
+		restoreErr = fmt.Errorf("restoring .hrn/.gitignore: %w", err)
+	}
+	sha, _, err := commitWorktree(dir, s.tr.Branch, s.t.ID+": plan (failed)", commitPlanner)
+	if err != nil && !errors.Is(err, errPlannerMoved) {
+		err = fmt.Errorf("saving failed plan: %w", err)
+	}
+	s.tr.Commit = sha
+	return errors.Join(restoreErr, err)
 }
 
 // Summary is shared by live progress and batch show.
@@ -283,6 +417,9 @@ func (p PlanResult) Summary() string {
 	}
 	text := fmt.Sprintf("plan: %s · %s · run %s · commit %s · %d files locked",
 		p.Backend, firstOf(status, "started"), firstOf(p.RunID, "-"), firstOf(tools.ShortSHA(p.Commit), "-"), len(p.Files))
+	if len(p.Protected) > 0 {
+		text += " · protected files changed: " + strings.Join(p.Protected, ", ")
+	}
 	if p.Error != "" {
 		text += " · " + tools.OneLine(flow.Redact(p.Error), 160)
 	}

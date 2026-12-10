@@ -73,8 +73,10 @@ the delay it waited first (`"5s"`); it is omitted otherwise, and in older record
 `task.json` keeps `wait_limit` when it was set.
 
 A batch task with a [plan stage](batches.md#a-plan-stage) has an optional `plan` record
-with the planner backend, `run_id`, run `result`, plan `commit`, locked `files` and any
-`error`. The plan commit becomes the base for its attempts. Older records omit `plan`.
+with the planner backend, `run_id`, run `result`, plan `commit`, locked `files`, any
+changed `protected` paths and any `error`. The plan commit becomes the base for its
+attempts. Work saved after a failed plan is recorded in the task's `commit` field.
+Older records omit `plan`.
 
 A batch attempt with protected or locked files carries an optional `protected` list
 of changed paths, relative to the repository, compared with the task base.

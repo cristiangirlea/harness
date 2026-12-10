@@ -57,6 +57,10 @@ const (
 
 // Commit despite cancellation to leave a consistent branch; note says why off-branch work must stay in the worktree.
 func commitWorktree(wt, branch, message string, mode commitMode) (sha, note string, err error) {
+	return commitWorktreeChecked(wt, branch, message, mode, nil)
+}
+
+func commitWorktreeChecked(wt, branch, message string, mode commitMode, checkPlan func(context.Context, *agentGit) error) (sha, note string, err error) {
 	ref, err := branchRef(branch)
 	if err != nil && branch != "" {
 		return "", "", err
@@ -95,6 +99,9 @@ func commitWorktree(wt, branch, message string, mode commitMode) (sha, note stri
 				where = "HEAD is on branch " + head
 			}
 			where += ", not the task's branch " + branch
+			if mode == commitPlanner {
+				return "", "", errPlannerMoved
+			}
 			if status != "" || mode != commitAttempt {
 				return "", "work left uncommitted in the worktree: " + where, nil
 			}
@@ -129,21 +136,33 @@ func commitWorktree(wt, branch, message string, mode commitMode) (sha, note stri
 			return "", "the plan file must stay untracked: .hrn/plan.md", nil
 		}
 	}
-	if status == "" && mode != commitPlanner {
+	if status == "" && checkPlan == nil {
 		return "", "", nil
 	}
 	// Stage reported paths: add -A ignores diff.ignoreSubmodules.
-	var paths []string
+	var paths, metadata []string
 	for _, entry := range strings.Split(status, "\x00") {
 		if len(entry) > 3 {
 			name := entry[3:]
 			switch {
-			case mode == commitPlanner && (strings.EqualFold(name, ".hrn") || strings.HasPrefix(strings.ToLower(name), ".hrn/")):
-				return "", "", fmt.Errorf("plan stage left a Git change under .hrn/: %q", name)
+			case mode == commitPlanner && planMetadataPath(name):
+				if checkPlan != nil {
+					return "", "", fmt.Errorf("plan stage left a Git change under .hrn/: %q", name)
+				}
+				if !strings.HasPrefix(entry, "?? ") {
+					metadata = append(metadata, name)
+				}
+				continue
 			case mode == commitPlannedAttempt && strings.EqualFold(name, ".hrn/plan.md"):
 				return "", "the plan file must stay ignored: .hrn/plan.md", nil
 			}
 			paths = append(paths, name)
+		}
+	}
+	if len(metadata) > 0 {
+		if _, err := g.in(ctx, strings.Join(metadata, "\x00"),
+			"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return "", "", err
 		}
 	}
 	if len(paths) > 0 {
@@ -153,8 +172,21 @@ func commitWorktree(wt, branch, message string, mode commitMode) (sha, note stri
 		}
 	}
 	args := []string{"commit", "-q", "-m", message}
-	if mode == commitPlanner {
+	if checkPlan != nil {
+		if err := checkPlan(ctx, g); err != nil {
+			return "", "", err
+		}
 		args = append(args, "--allow-empty")
+	} else if mode == commitPlanner {
+		staged, err := g.stdout(ctx, "diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none")
+		if err != nil || staged == "" {
+			return "", "", err
+		}
+		for name := range strings.SplitSeq(staged, "\x00") {
+			if planMetadataPath(name) {
+				return "", "", fmt.Errorf("plan stage left a Git change under .hrn/: %q", name)
+			}
+		}
 	}
 	if _, err := g.out(ctx, args...); err != nil {
 		return "", "", err
@@ -165,6 +197,10 @@ func commitWorktree(wt, branch, message string, mode commitMode) (sha, note stri
 
 // gitTips is the task branch's tip and HEAD's commit, so a commit off the branch shows too; "" without a worktree.
 func gitTips(wt, branch string) (string, error) {
+	return readGitTips(wt, branch, false)
+}
+
+func readGitTips(wt, branch string, requireBranch bool) (string, error) {
 	ref, err := branchRef(branch)
 	if err != nil && branch != "" {
 		return "", err
@@ -179,6 +215,15 @@ func gitTips(wt, branch string) (string, error) {
 		return "", err
 	}
 	defer g.close()
+	if requireBranch {
+		current, err := g.out(ctx, "branch", "--show-current")
+		if err != nil {
+			return "", err
+		}
+		if current != branch {
+			return "", errPlannerMoved
+		}
+	}
 	out, err := g.stdout(ctx, "for-each-ref", "--format=%(refname) %(objectname)", "--", ref)
 	if err != nil {
 		return "", err

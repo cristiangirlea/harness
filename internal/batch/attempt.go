@@ -522,10 +522,12 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 		if planner != nil {
 			if s.tr.Plan == nil {
 				if err := s.planStage(task, planner); err != nil {
-					s.tr.Error = "plan stage: " + err.Error()
-					return taskEnd{StatusError, s.tr.Error}
+					return s.fail(fmt.Errorf("plan stage: %w", err))
 				}
 				guard.base, guard.locked, guard.deleted = s.taskBase, s.tr.Plan.Files, s.planDeleted
+			}
+			if s.tr.Commit == "" {
+				s.tr.Commit = s.taskBase
 			}
 			plan.base, plan.planned = s.taskBase, true
 			if err := putPlan(s.ctx, task.Dir, s.planText); err != nil {
@@ -565,14 +567,14 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 		// Agents can reset the branch; retain old commits only on failure or missing worktrees.
 		if _, gone := os.Stat(task.Dir); err == nil && (out.commit != "" || gone == nil) {
 			s.tr.Commit = out.commit
+			if s.tr.Commit == "" && s.tr.Plan != nil {
+				s.tr.Commit = s.tr.Plan.Commit
+			}
 		}
 		switch {
 		case err != nil:
 			return s.fail(err)
 		case out.pass:
-			if s.tr.Commit == "" && s.tr.Plan != nil {
-				s.tr.Commit = s.tr.Plan.Commit
-			}
 			text := "pass · branch " + s.tr.Branch
 			if s.tr.Commit != "" {
 				text += " · commit " + tools.ShortSHA(s.tr.Commit)
@@ -662,6 +664,21 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 
 func (s *taskRun) finish(end taskEnd) TaskResult {
 	status, text := end.status, end.text
+	if s.tr.Plan != nil && s.tr.Plan.RunID != "" {
+		if err := removePlanFile(s.tr.Worktree); err != nil {
+			msg := "removing .hrn/plan.md: " + err.Error()
+			s.tr.Error = strings.TrimSpace(s.tr.Error + "\n" + msg)
+			text += " · " + msg
+			if s.slot != nil {
+				s.kept.add(s.slot.Lease.Holder)
+				text += fmt.Sprintf(" · slot %d kept", s.slot.N)
+				s.slot = nil
+			}
+			if status == StatusPass {
+				status = StatusError
+			}
+		}
+	}
 	if s.slot != nil {
 		if err := giveBack(*s.slot, s.base); err != nil {
 			s.kept.add(s.slot.Lease.Holder)
