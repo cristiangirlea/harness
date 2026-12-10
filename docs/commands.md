@@ -38,7 +38,7 @@ For the shapes and compatibility rules of `--json` output, see [Versioned JSON o
 | `hrn bot [--addr HOST:PORT] [--voice PROGRAM [--voice-arg ARG ...]]` | Open Ada, hrn watch's bot, in a small window, serving hrn watch on loopback unless one already does; `--voice` and `--voice-arg` as for `hrn watch` (see [Ada, the bot](watch.md#ada-the-bot)). |
 | `hrn bot stats [--json [--repo OWNER/NAME]]` | Show your level, this week's experience, practice streak and badges; `--json` folds new records into the ledger and prints a versioned JSON object, and `--repo` adds one repository's delivery and the week's top repositories without reading familiarity (see [Experience](experience.md#json-stats)). |
 | `hrn bot practice [swap\|answer [--file PATH]\|mark got_it\|partly\|missed\|read owner/repo#n]` | Show or swap today's exercise, answer from stdin or a file, mark it, or start a read of an open pull request. |
-| `hrn mcp` | Serve hrn as an MCP server on stdio (see [MCP](mcp.md#mcp)). |
+| `hrn mcp [--http HOST:PORT --token-file FILE]` | Serve hrn as an MCP server on stdio, or with `--http` once for every session over Streamable HTTP on loopback (see [MCP](mcp.md#mcp) and [One server for every session](mcp.md#one-server-for-every-session---http)). |
 | `hrn batch [flags] <tasks.json>` | Run tasks in parallel git worktrees with gates and retries; each task may declare `purpose` (see [Batches](batches.md#batches)). |
 | `hrn batch show [--json] <id>` | Reprint a batch's table and attempt notes, while it runs or long afterwards. |
 | `hrn batch diff <id> <task-id>` | What one task changed, as a diff on stdout. |
