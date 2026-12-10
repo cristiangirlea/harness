@@ -297,6 +297,17 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-10: #1024, a plan stage on batch tasks (PR #1026). One backend plans and writes the
+  tests, another implements, so a strong backend can do the thinking and a cheaper or local one
+  the typing. The planner runs in `auto` mode with the task's `hide` globs, writes the ignored
+  `.hrn/plan.md` and its tests, and is committed as `<id>: plan`; that commit is the base for
+  every attempt and fresh retry, and the files it changed are locked by exact path (changed,
+  deleted or recreated all fail the protect gate). Planner changes to the task's `protect` globs
+  are recorded under `protected` and never fail the plan. `retry_k` of 2 or more is refused with
+  a plan, since best-of-k would race several implementers on one plan. A failed plan's leftovers
+  are kept as `<id>: plan (failed)`, except when the hidden files could not be put back, where the
+  tree is kept as it is, as attempts keep theirs. Tests use fake backends; a real planner run was
+  tried once by hand.
 - 2026-12-07: #1016, runs move off a plan under 10% left (PR #1018). The figure is the 10% the
   Backends card already shows as low, raised from 5%, which one run could spend. A maintainer
   decided that a run whose backend is named (`-b`, the MCP `backend` field) moves too instead of

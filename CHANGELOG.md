@@ -7,6 +7,14 @@ All notable changes to this project are documented in this file. The format foll
 
 Changes merged since v0.2.0, before this file was kept, are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...main).
 
+### Added
+
+- Batches can plan before they implement: `plan` on a batch spec or task names a backend that
+  writes each task's requirements and its tests first, committed as `<id>: plan`. Another backend
+  then implements against that plan, cannot change the planned test files without failing the
+  task, and retries start again from the plan. `hrn batch show` and `hrn flow` show the plan
+  step; `"plan": {"off": true}` skips it for one task.
+
 ### Changed
 
 - Runs, batch attempts, retries and continuations move to the partner backend when their plan has
