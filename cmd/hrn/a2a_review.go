@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/harness/internal/agent"
+	"github.com/cristiangirlea/harness/internal/nowindow"
 )
 
 const reviewOrigin = "http://hrn.invalid"
@@ -259,6 +260,7 @@ var reviewAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 func reviewCommand(ctx context.Context, alias string) (*exec.Cmd, error) {
 	if alias != "" {
 		cmd := exec.CommandContext(ctx, "ssh", "-T", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "PermitLocalCommand=no", "--", alias, "hrn a2a review-peer")
+		nowindow.Set(cmd)
 		// The token travels in the Authorization header, never to ssh or its configured commands.
 		cmd.Env = append(os.Environ(), "HRN_A2A_TOKEN=")
 		return cmd, nil
@@ -267,7 +269,9 @@ func reviewCommand(ctx context.Context, alias string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	return exec.CommandContext(ctx, exe, "a2a", "review-peer"), nil
+	cmd := exec.CommandContext(ctx, exe, "a2a", "review-peer")
+	nowindow.Set(cmd)
+	return cmd, nil
 }
 
 func askReview(args []string, stdin io.Reader, stdout, stderr io.Writer, start func(context.Context, string) (*exec.Cmd, error)) error {
