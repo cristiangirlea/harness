@@ -18,7 +18,7 @@ before giving it to future agents.
 flowchart TD
   you["You: hrn run, hrn batch, hrn eval"] --> hrn[hrn]
   peer["Another agent, through hrn's MCP tools"] --> hrn
-  hrn --> pick{"Pick a backend from your enabled list"}
+  hrn --> pick{"Pick a backend"}
   pick --> api["hrn's API loop"]
   pick --> cli["Claude Code, Codex, Gemini, opencode, agy"]
   api --> place
@@ -32,10 +32,10 @@ flowchart TD
   gates -.->|failed: retry or best-of-k| work
   work --> record[("Run record on your disk")]
   gates --> record
-  record --> watch["hrn watch and hrn show: follow and replay"]
-  record --> land["hrn batch diff and merge: land what passed"]
-  record --> evals["hrn eval and eval diff: compare backends"]
-  record --> knowledge["hrn knowledge propose and admit: lessons for later runs"]
+  record --> watch["hrn watch, hrn show:<br/>follow and replay"]
+  record --> land["hrn batch diff, merge:<br/>land what passed"]
+  record --> evals["hrn eval, eval diff:<br/>compare backends"]
+  record --> knowledge["hrn knowledge propose, admit:<br/>lessons for later runs"]
 ```
 
 1. **You give a task.** A prompt on the command line, a batch or eval spec, or a call from
