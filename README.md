@@ -14,29 +14,10 @@ before giving it to future agents.
 
 ## How a run works
 
-```mermaid
-flowchart TD
-  you["You: hrn run, hrn batch, hrn eval"] --> hrn[hrn]
-  peer["Another agent, through hrn's MCP tools"] --> hrn
-  hrn --> pick{"Pick a backend"}
-  pick --> api["hrn's API loop"]
-  pick --> cli["Claude Code, Codex, Gemini, opencode, agy"]
-  api --> place
-  cli --> place
-  place["Where it works: hrn run in your folder,<br/>a batch task in its own slot or worktree and branch"]
-  place -.->|batch with a plan| plan["Plan stage: requirements and tests first"]
-  plan -.-> work
-  place --> work["The agent works: guarded environment, permission mode,<br/>with the command gate, shell commands through adanext-exec"]
-  work -.->|usage limit reached| pick
-  work --> gates["Gates in a batch or eval: your build and tests"]
-  gates -.->|failed: retry or best-of-k| work
-  work --> record[("Run record on your disk")]
-  gates --> record
-  record --> watch["hrn watch, hrn show:<br/>follow and replay"]
-  record --> land["hrn batch diff, merge:<br/>land what passed"]
-  record --> evals["hrn eval, eval diff:<br/>compare backends"]
-  record --> knowledge["hrn knowledge propose, admit:<br/>lessons for later runs"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/run-flow-dark.svg">
+  <img alt="How a run works: a task goes to a backend, the agent works in your folder or a batch slot, guarded commands, gates, and a run record that feeds watch, merge, evals and knowledge. The steps below say the same in words." src="docs/images/run-flow.svg">
+</picture>
 
 1. **You give a task.** A prompt on the command line, a batch or eval spec, or a call from
    another agent through hrn's [MCP tools](docs/mcp.md): one server per session over stdio, or
