@@ -172,6 +172,30 @@ func TestProjectServerExposesOnlyScopedRunAndInspectionTools(t *testing.T) {
 	if got.IsError {
 		t.Fatal(got)
 	}
+	t.Run("a workspace relative to the server's folder runs in that workspace", func(t *testing.T) {
+		t.Chdir(filepath.Dir(dir))
+		relative := p
+		relative.Workspace = filepath.Base(dir)
+		data, err := json.Marshal(relative)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relPath := filepath.Join(t.TempDir(), "profile.json")
+		if err := os.WriteFile(relPath, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := NewProjectServer(dir, relPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := connectTo(t, srv).call(t, "run", `{"prompt":"baseline","retrieval":"off"}`)
+		if res.IsError {
+			t.Fatalf("run with a relative profile workspace: %s", res.Text())
+		}
+		if rec, err := runlog.Load(res.StructuredContent.(map[string]any)["run_id"].(string)); err != nil || !sameDir(rec.Task.Dir, dir) {
+			t.Errorf("run dir = %v err=%v, want %s", rec.Task.Dir, err, dir)
+		}
+	})
 	t.Run("disabled profile backend is refused before advertising it", func(t *testing.T) {
 		t.Setenv("HRN_HOME", t.TempDir())
 		if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"claude"}}); err != nil {

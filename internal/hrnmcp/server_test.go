@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -412,10 +413,16 @@ func TestShowIncludesTheSavedRecordError(t *testing.T) {
 }
 
 func TestRunErrors(t *testing.T) {
-	s := connect(t, t.TempDir())
+	base := t.TempDir()
+	s := connect(t, base)
+	// A rooted dir without a drive lands on the server's drive, never the process's.
+	rooted := "dir /definitely/not/here"
+	if runtime.GOOS == "windows" {
+		rooted = "dir " + filepath.VolumeName(base) + "/definitely/not/here"
+	}
 	for _, tc := range []struct{ args, want string }{
 		{`{}`, "prompt is required"},
-		{`{"prompt":"x","backend":"stub","dir":"/definitely/not/here"}`, "dir /definitely/not/here"},
+		{`{"prompt":"x","backend":"stub","dir":"/definitely/not/here"}`, rooted},
 		{`{"prompt":"x","backend":"nope"}`, "unknown backend"},
 		{`{"prompt":"x","backend":"stub","mode":"weird"}`, "unknown mode"},
 		{`{"prompt":"x","backend":"stub","effort":"turbo"}`, `unknown effort "turbo"`},
@@ -698,6 +705,63 @@ func TestApprovalPromptSaysWhatIsBeingApproved(t *testing.T) {
 	s.mu.Unlock()
 	if !strings.Contains(progress, "allowed write_file") {
 		t.Errorf("the decision should reach the host: %q", progress)
+	}
+}
+
+func TestRunResolvesARelativeDirAgainstTheServerDir(t *testing.T) {
+	base := t.TempDir()
+	sub := filepath.Join(base, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := connect(t, base)
+	for _, tool := range s.cl.Tools() {
+		if tool.Name != "run" {
+			continue
+		}
+		var schema struct {
+			Properties map[string]struct{ Description string } `json:"properties"`
+		}
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil || !strings.HasSuffix(schema.Properties["dir"].Description, "relative to the default. Default: "+base) {
+			t.Errorf("the run tool's dir description does not say how a relative dir resolves: %q err=%v", schema.Properties["dir"].Description, err)
+		}
+	}
+	first := s.call(t, "run", `{"prompt":"hello","backend":"stub-ask","dir":"sub"}`)
+	if first.IsError {
+		t.Fatalf("run with a relative dir: %s", first.Text())
+	}
+	id := first.StructuredContent.(map[string]any)["run_id"].(string)
+	if rec, err := runlog.Load(id); err != nil || !sameDir(rec.Task.Dir, sub) {
+		t.Errorf("run dir = %+v err=%v, want %s", rec.Task.Dir, err, sub)
+	}
+	// A continuation that names a relative dir resolves it the same way.
+	next := s.call(t, "run", `{"prompt":"again","backend":"stub","dir":"sub","continue_run_id":"`+id+`"}`)
+	if next.IsError {
+		t.Fatalf("continuation with a relative dir: %s", next.Text())
+	}
+	if rec, err := runlog.Load(next.StructuredContent.(map[string]any)["run_id"].(string)); err != nil || !sameDir(rec.Task.Dir, sub) {
+		t.Errorf("continuation dir = %+v err=%v, want %s", rec.Task.Dir, err, sub)
+	}
+	// Without a dir a continuation stays in the earlier run's folder, not the server's.
+	kept := s.call(t, "run", `{"prompt":"once more","backend":"stub","continue_run_id":"`+id+`"}`)
+	if kept.IsError {
+		t.Fatalf("continuation without a dir: %s", kept.Text())
+	}
+	if rec, err := runlog.Load(kept.StructuredContent.(map[string]any)["run_id"].(string)); err != nil || !sameDir(rec.Task.Dir, sub) {
+		t.Errorf("continuation without a dir ran in %+v err=%v, want %s", rec.Task.Dir, err, sub)
+	}
+	other := t.TempDir()
+	abs := s.call(t, "run", `{"prompt":"hello","backend":"stub","dir":`+quote(other)+`}`)
+	if abs.IsError {
+		t.Fatalf("run with a full dir: %s", abs.Text())
+	}
+	if rec, err := runlog.Load(abs.StructuredContent.(map[string]any)["run_id"].(string)); err != nil || !sameDir(rec.Task.Dir, other) {
+		t.Errorf("full dir ran in %+v err=%v, want %s", rec.Task.Dir, err, other)
+	}
+	if runtime.GOOS == "windows" {
+		if res := s.call(t, "run", `{"prompt":"hello","backend":"stub","dir":"C:sub"}`); !res.IsError || !strings.Contains(res.Text(), "drive-relative") {
+			t.Errorf("a drive-relative dir should be refused: %+v", res)
+		}
 	}
 }
 

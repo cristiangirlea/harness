@@ -90,8 +90,9 @@ claude mcp add-json hrn '{"type":"http","url":"http://127.0.0.1:8745/mcp","heade
   which run as you: anyone holding the token can ask for them.
 - One server serves sessions in different folders: a `run` call or `batch` spec without `dir` uses
   the server's `--dir`, not the calling session's folder (a continuation keeps its earlier run's
-  folder), so pass `dir` as a full path for any other workspace (a relative `dir` in `run` resolves
-  against the server process's folder). Runs start from the server's environment, not the
+  folder), so pass `dir` for any other workspace: a full path, or one relative to the server's
+  `--dir`, in `run` as in `batch` (on Windows `\repo` is on the `--dir` drive, and a
+  drive-relative `C:repo` is refused). Runs start from the server's environment, not the
   session's: set `HRN_HOME`, `HRN_OWNER` and the agent CLIs' variables where the server is started,
   and restart it after changing them.
 - `localhost` is bound as `127.0.0.1`. A body upload and each write to a stream have 30 seconds;

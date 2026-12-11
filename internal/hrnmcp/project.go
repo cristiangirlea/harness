@@ -96,6 +96,8 @@ func (p ProjectProfile) arguments(ctx context.Context, dir string, raw json.RawM
 		}
 		args[key], _ = json.Marshal(want)
 	}
+	// The startup check proved the workspace is dir; pass it whole so run never re-resolves a relative one.
+	args["dir"], _ = json.Marshal(dir)
 	var mode string
 	if value, ok := args["retrieval"]; ok {
 		if err := json.Unmarshal(value, &mode); err != nil {
