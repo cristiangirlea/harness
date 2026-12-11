@@ -228,14 +228,24 @@ func TestTheBatchSpecDescriptionNamesWorktrees(t *testing.T) {
 func TestDecodeSpecResolvesDirAgainstTheWorkspace(t *testing.T) {
 	base := t.TempDir()
 	abs := t.TempDir()
-	for _, tc := range []struct{ dir, want string }{
+	cases := []struct{ dir, want string }{
 		{"", base},
 		{"sub", filepath.Join(base, "sub")},
+		{"../sibling", filepath.Join(filepath.Dir(base), "sibling")},
 		{abs, abs},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, struct{ dir, want string }{`\rooted`, filepath.VolumeName(base) + `\rooted`})
+	}
+	for _, tc := range cases {
 		spec, err := decodeSpec([]byte(`{"dir":`+quote(tc.dir)+`,"tasks":[{"prompt":"x"}]}`), base)
 		if err != nil || spec.Dir != tc.want {
 			t.Errorf("dir %q: got %q %v, want %q", tc.dir, spec.Dir, err, tc.want)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if _, err := decodeSpec([]byte(`{"dir":"C:sub","tasks":[{"prompt":"x"}]}`), base); err == nil || !strings.Contains(err.Error(), "drive-relative") {
+			t.Errorf("a drive-relative dir should be refused: %v", err)
 		}
 	}
 }

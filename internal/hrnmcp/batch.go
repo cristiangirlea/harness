@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -83,10 +84,25 @@ func decodeSpec(raw json.RawMessage, defaultDir string) (batch.Spec, error) {
 	}
 	if spec.Dir == "" {
 		spec.Dir = defaultDir
-	} else if !filepath.IsAbs(spec.Dir) {
-		spec.Dir = filepath.Join(defaultDir, spec.Dir)
+		return spec, nil
 	}
-	return spec, nil
+	var err error
+	spec.Dir, err = underDefault(defaultDir, spec.Dir)
+	return spec, err
+}
+
+// underDefault resolves a caller's dir without the server process's folder, which belongs to no caller.
+// A relative dir is under defaultDir, a rooted one without a drive is on defaultDir's drive, and a drive-relative one is refused.
+func underDefault(defaultDir, dir string) (string, error) {
+	switch {
+	case filepath.IsAbs(dir):
+		return dir, nil
+	case filepath.VolumeName(dir) != "":
+		return "", fmt.Errorf("dir %s: a drive-relative path; give a full path or one relative to %s", dir, defaultDir)
+	case os.IsPathSeparator(dir[0]):
+		return filepath.VolumeName(defaultDir) + dir, nil
+	}
+	return filepath.Join(defaultDir, dir), nil
 }
 
 func passed(res batch.Result) int {

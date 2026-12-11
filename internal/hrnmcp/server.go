@@ -82,7 +82,7 @@ func runProperties(backends []any, defaultDir string) map[string]any {
 	}
 	props["backend"] = backend
 	props["account"] = str("Named account for the selected backend.")
-	props["dir"] = str("Workspace directory. Default: " + defaultDir)
+	props["dir"] = str("Workspace directory, a full path or one relative to the default. Default: " + defaultDir)
 	props["continue_run_id"] = str("Continue a finished run, in its workspace and mode unless dir or mode say otherwise. " +
 		"On the same backend it carries on from that run's conversation (api) or a fork of its session (claude, codex). " +
 		"On another backend the earlier turns are handed over as a transcript, so one conversation can move between agents. " +
@@ -241,6 +241,11 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			}
 			if err := preference.Check(args.Backend); err != nil {
 				return text("run: "+err.Error(), nil, true), nil
+			}
+			if args.Dir != "" {
+				if args.Dir, err = underDefault(defaultDir, args.Dir); err != nil {
+					return mcp.CallResult{}, err
+				}
 			}
 			// Mirrors hrn run: limit routing first, then the earlier run's mode and purpose unless named.
 			var routed string
