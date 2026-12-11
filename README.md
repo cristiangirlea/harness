@@ -15,29 +15,55 @@ before giving it to future agents.
 ## How a run works
 
 ```mermaid
-flowchart LR
-  you[You, or another agent] -->|hrn run or hrn batch| hrn[hrn]
-  hrn --> backend{Backend}
-  backend --> api[hrn's API loop]
-  backend --> cli[Claude Code, Codex, Gemini, opencode, agy]
-  hrn --> wt[Its own git worktree and branch]
-  wt --> gates[Gates: your build and tests]
-  gates --> record[(Run record)]
-  record --> watch[hrn watch: live dashboard]
-  record --> evals[hrn eval and hrn eval diff]
+flowchart TD
+  you["You: hrn run, hrn batch, hrn eval"] --> hrn[hrn]
+  peer["Another agent, through hrn's MCP tools"] --> hrn
+  hrn --> pick{"Pick a backend"}
+  pick --> api["hrn's API loop"]
+  pick --> cli["Claude Code, Codex, Gemini, opencode, agy"]
+  api --> place
+  cli --> place
+  place["Where it works: hrn run in your folder,<br/>a batch task in its own slot or worktree and branch"]
+  place -.->|batch with a plan| plan["Plan stage: requirements and tests first"]
+  plan -.-> work
+  place --> work["The agent works: guarded environment, permission mode,<br/>with the command gate, shell commands through adanext-exec"]
+  work -.->|usage limit reached| pick
+  work --> gates["Gates in a batch or eval: your build and tests"]
+  gates -.->|failed: retry or best-of-k| work
+  work --> record[("Run record on your disk")]
+  gates --> record
+  record --> watch["hrn watch, hrn show:<br/>follow and replay"]
+  record --> land["hrn batch diff, merge:<br/>land what passed"]
+  record --> evals["hrn eval, eval diff:<br/>compare backends"]
+  record --> knowledge["hrn knowledge propose, admit:<br/>lessons for later runs"]
 ```
 
-1. **You give a task.** A prompt, from the command line or a batch file.
+1. **You give a task.** A prompt on the command line, a batch or eval spec, or a call from
+   another agent through hrn's [MCP tools](docs/mcp.md): one server per session over stdio, or
+   one shared server over HTTP.
 2. **hrn picks a backend.** Its own API loop, or an agent CLI you already have installed and
-   signed in to. Each uses its own plan or credentials.
-3. **The agent works in its own worktree.** A batch gives each task a separate git worktree on
-   its own branch, so parallel agents never step on each other.
-4. **Gates check the result.** Your build and tests run after the agent finishes. A failing gate
-   can trigger a retry.
-5. **Everything is recorded.** Prompts, tool calls, answers, tokens, cost and timing go to a run
-   record on your disk. The record stays local; the agent's own requests still go to its provider.
-6. **You review and compare.** Follow a run live, replay it, merge the branches that passed, or
-   run the same task set across backends and models with `hrn eval` and diff the results.
+   signed in to, from the backends you enabled. Each uses its own plan or credentials. When
+   claude or codex has under 10% of a usage window left, hrn starts the run on a ready
+   partner instead, and a run that hits its plan's usage limit is carried on by a partner.
+3. **The agent works in a place of its own.** `hrn run` works in the folder you start it in. A
+   batch gives each task a reusable slot or a fresh git worktree on its own branch, so parallel
+   agents never step on each other. A batch can [plan first](docs/batches.md#a-plan-stage): a
+   planner writes each task's requirements and tests, then the task's backend implements them.
+4. **Commands are guarded.** Tokens and keys are left out of the agent's environment, and the
+   [permission mode](docs/permissions.md#permission-modes) sets what it may run. With the
+   [command gate](docs/permissions.md#the-command-gate) (`--gate`, on the api backend, or on
+   claude or codex in `yolo` mode), every shell command goes through
+   [adanext-exec](https://github.com/cristiangirlea/adanext-exec), which applies a policy and
+   keeps an audit log.
+5. **Gates check the result.** In a batch or eval, your build and tests run after the agent
+   finishes. A failing gate can trigger a retry, or best-of-k attempts with different brief
+   additions.
+6. **Everything is recorded.** Prompts, tool calls, answers, tokens, cost and timing go to a run
+   record on your disk, and a batch adds its execution events. The record stays local; the
+   agent's own requests still go to its provider.
+7. **You review, land and learn.** Follow a run live or replay it, merge the branches that passed,
+   run the same task set across backends and models with `hrn eval` and diff the results, or turn
+   a successful run into [project knowledge](#test-a-lesson-from-a-run) for later runs.
 
 ## Try it in a minute
 
