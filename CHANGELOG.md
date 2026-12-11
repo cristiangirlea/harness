@@ -33,6 +33,13 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   eval counts that cell as did not start: it is out of the pass rate, has no cost, is retried by
   `rerun_unstarted`, and an eval where no cell started exits non-zero.
 
+### Fixed
+
+- A new run with retrieval on (`hrn run --retrieval`, the MCP `run` tool) is no longer moved to
+  the partner backend when its own backend is at a remembered usage limit, where it lost its model
+  and failed retrieval. With `--wait-limit` (`wait_limit`) it waits for its own backend's reset;
+  otherwise it is not started and says why. `--no-switch` starts it there anyway.
+
 ## [0.2.0] - 2026-11-26
 
 The first tagged release: 515 merged pull requests, listed in [the history up to v0.2.0](https://github.com/cristiangirlea/harness/commits/v0.2.0).
