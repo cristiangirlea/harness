@@ -52,9 +52,13 @@ func (c Call) Request(ctx context.Context, method string, params, out any) error
 	return c.conn.request(ctx, method, params, out)
 }
 
+// conn writes through its codec; an HTTP session's requests each have one over a shared state.
 type conn struct {
 	codec *codec
+	*connState
+}
 
+type connState struct {
 	mu      sync.Mutex
 	caps    map[string]any
 	nextID  int64
@@ -62,7 +66,11 @@ type conn struct {
 }
 
 func newConn(c *codec) *conn {
-	return &conn{codec: c, pending: map[string]chan *message{}}
+	return &conn{codec: c, connState: newConnState()}
+}
+
+func newConnState() *connState {
+	return &connState{pending: map[string]chan *message{}}
 }
 
 func (cn *conn) setCaps(caps map[string]any) {

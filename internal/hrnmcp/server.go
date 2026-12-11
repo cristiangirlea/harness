@@ -82,7 +82,7 @@ func runProperties(backends []any, defaultDir string) map[string]any {
 	}
 	props["backend"] = backend
 	props["account"] = str("Named account for the selected backend.")
-	props["dir"] = str("Workspace directory. Default: " + defaultDir)
+	props["dir"] = str("Workspace directory, a full path or one relative to the default. Default: " + defaultDir)
 	props["continue_run_id"] = str("Continue a finished run, in its workspace and mode unless dir or mode say otherwise. " +
 		"On the same backend it carries on from that run's conversation (api) or a fork of its session (claude, codex). " +
 		"On another backend the earlier turns are handed over as a transcript, so one conversation can move between agents. " +
@@ -242,12 +242,16 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if err := preference.Check(args.Backend); err != nil {
 				return text("run: "+err.Error(), nil, true), nil
 			}
+			if args.Dir != "" {
+				if args.Dir, err = underDefault(defaultDir, args.Dir); err != nil {
+					return mcp.CallResult{}, err
+				}
+			}
 			// Mirrors hrn run: limit routing first, then the earlier run's mode and purpose unless named.
 			var routed string
-			named := args.Backend != ""
 			plan := followup.Plan{Account: args.Account}
 			if args.ContinueRunID != "" {
-				req := followup.Request{RunID: args.ContinueRunID, Backend: args.Backend, Named: named, Account: args.Account, Dir: args.Dir, Model: args.Model, Retrieval: args.Retrieval, RetrievalRevision: args.RetrievalRevision, RetrievalTenant: args.RetrievalTenant, RetrievalProject: args.RetrievalProject, RetrievalVersion: args.RetrievalVersion, RetrievalRefresh: args.RetrievalRefresh, Fresh: args.Fresh != nil && *args.Fresh, Resume: args.Fresh != nil && !*args.Fresh}
+				req := followup.Request{RunID: args.ContinueRunID, Backend: args.Backend, Account: args.Account, Dir: args.Dir, Model: args.Model, Retrieval: args.Retrieval, RetrievalRevision: args.RetrievalRevision, RetrievalTenant: args.RetrievalTenant, RetrievalProject: args.RetrievalProject, RetrievalVersion: args.RetrievalVersion, RetrievalRefresh: args.RetrievalRefresh, Fresh: args.Fresh != nil && *args.Fresh, Resume: args.Fresh != nil && !*args.Fresh}
 				chosen, reason, err := followup.ChooseContinuation(req, args.NoSwitch, "fresh")
 				if err != nil {
 					return mcp.CallResult{}, err
@@ -298,10 +302,12 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if !args.NoSwitch && args.Account == "" && args.ContinueRunID == "" {
 				meant := args.Backend
 				var bothOut bool
-				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, named)
+				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, args.Retrieval)
+				// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
+				pinned := bothOut && followup.RetrievalOn(args.Retrieval)
 				if bothOut && args.WaitLimit > 0 {
 					def := resolve.DefaultBackendNameIn(runlog.Home())
-					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: true}, nil, waits, func(r followup.Reset) {
+					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: !pinned}, nil, waits, func(r followup.Reset) {
 						call.Progress(printableNote(routed+"; waiting for "+r.String(), 400))
 					})
 					switch {
@@ -309,6 +315,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 						if args.Backend = r.Backend; meant == "" && r.Backend == def {
 							args.Backend = "" // still the default, not a switch
 						}
+						pinned = false
 						routed += "; waited for " + r.String()
 					case ctx.Err() != nil:
 						return text("run: canceled while waiting for a usage limit to reset", nil, true), nil
@@ -317,6 +324,9 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 					default:
 						routed += "; not waiting: " + err.Error()
 					}
+				}
+				if pinned {
+					return text("run: "+routed+"; not started: a wait_limit past the reset waits for it, or no_switch starts it there anyway", nil, true), nil
 				}
 				if args.Backend != meant {
 					if routedBy != nil {

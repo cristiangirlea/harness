@@ -45,6 +45,7 @@ type attemptPlan struct {
 	// Another backend's attempt looks up its fallback row by the first choice's purpose.
 	firstRoute *runlog.RoutedBy
 	backoff    time.Duration
+	planned    bool
 }
 
 // An attempt that errs before any gate is retried on its backend after a doubling delay, a few times at most.
@@ -144,20 +145,23 @@ func fence(s string) string {
 }
 
 type taskRun struct {
-	ctx        context.Context
-	spec       *Spec
-	batchID    string
-	kept       *keptSlots
-	t          Task
-	tr         TaskResult
-	root, base string
-	fw         *flow.Writer
-	notify     func(Event)
-	progress   func(TaskResult) error
-	started    time.Time
-	slot       *ws.Taken
-	slots      bool
-	decisions  int
+	ctx         context.Context
+	spec        *Spec
+	batchID     string
+	kept        *keptSlots
+	t           Task
+	tr          TaskResult
+	root, base  string
+	taskBase    string
+	planText    []byte
+	planDeleted []string
+	fw          *flow.Writer
+	notify      func(Event)
+	progress    func(TaskResult) error
+	started     time.Time
+	slot        *ws.Taken
+	slots       bool
+	decisions   int
 }
 
 type taskEnd struct {
@@ -175,7 +179,7 @@ type taskRoute struct {
 }
 
 func runTask(ctx context.Context, spec *Spec, batchID string, kept *keptSlots, t Task, tr TaskResult, root, base string, fw *flow.Writer, notify func(Event), progress func(TaskResult) error) TaskResult {
-	s := &taskRun{ctx: ctx, spec: spec, batchID: batchID, kept: kept, t: t, tr: tr, root: root, base: base, fw: fw, notify: notify, progress: progress}
+	s := &taskRun{ctx: ctx, spec: spec, batchID: batchID, kept: kept, t: t, tr: tr, root: root, base: base, taskBase: base, fw: fw, notify: notify, progress: progress}
 	if !s.setup() {
 		return s.finish(taskEnd{StatusCanceled, "canceled"})
 	}
@@ -280,7 +284,7 @@ func (s *taskRun) resolveRoute() (taskRoute, error) {
 	}
 	backends = append(backends, firstList(s.t.Retry, s.spec.Retry)...)
 	gates := firstList(s.t.Gate, s.spec.Gate)
-	guard := protection{globs: firstList(s.t.Protect, s.spec.Protect), fail: firstOf(s.t.ProtectMode, s.spec.ProtectMode) == ProtectFail, base: s.base}
+	guard := protection{globs: firstList(s.t.Protect, s.spec.Protect), fail: firstOf(s.t.ProtectMode, s.spec.ProtectMode) == ProtectFail, base: s.taskBase}
 	gateTimeout := defaultGateTimeout
 	if d := firstNonZero(s.t.GateTimeout, s.spec.GateTimeout); d > 0 {
 		gateTimeout = time.Duration(d)
@@ -304,6 +308,11 @@ func (s *taskRun) resolveRoute() (taskRoute, error) {
 func (s *taskRun) attempts(route taskRoute) taskEnd {
 	opts, routedBy, backends, gates, guard, gateTimeout := route.opts, route.routedBy, route.backends, route.gates, route.guard, route.gateTimeout
 	task := agent.Task{Options: opts, OriginalPrompt: s.t.Prompt, Purpose: s.t.Purpose} // Dir is the worktree, once there is one
+	planner := s.t.planFor(s.spec)
+	prompt := s.t.Prompt
+	if planner != nil {
+		prompt += implementPlanInstructions
+	}
 	expect, err := compileExpect(s.t.Expect)
 	if err != nil {
 		return s.fail(err)
@@ -339,7 +348,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 	budget := followup.NewBudget(time.Duration(opts.WaitLimit))
 	for i := 0; i < len(backends); i++ {
 		name := backends[i]
-		plan := attemptPlan{number: len(s.tr.Attempts) + 1, prompt: s.t.Prompt, gateTimeout: gateTimeout, gate: through, chosenFor: backends[0], base: s.base, branch: s.tr.Branch, firstRoute: routedBy,
+		plan := attemptPlan{number: len(s.tr.Attempts) + 1, prompt: prompt, gateTimeout: gateTimeout, gate: through, chosenFor: backends[0], base: s.taskBase, branch: s.tr.Branch, firstRoute: routedBy,
 			hide: firstList(s.t.Hide, s.spec.Hide), backoff: backoff}
 		if backoff == 0 {
 			backoffs = 0 // a new entry of the retry list starts its own count
@@ -354,6 +363,16 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			plan.switchedFrom, plan.continues = carry.Backend, carry.RunID
 			plan.freshAccount = carry.Backend == name && carry.Result.Account != ""
 			carry = nil
+		}
+		if opts.NoSwitch && atReset == nil && retryOn == nil {
+			// A pinned attempt cannot move, and starting it would spend the last of the plan on a limited run.
+			if low := followup.QuotaLow(name, time.Now()); low != "" {
+				outOfPlans = low + "; this task stays on " + name
+				text := "skipping an attempt on " + name + ": " + outOfPlans
+				s.decide(flow.StatusSkipped, text)
+				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
+				continue
+			}
 		}
 		if !opts.NoSwitch && atReset == nil && retryOn == nil {
 			keep := ""
@@ -417,7 +436,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 		}
 		if len(s.tr.Attempts) > 0 {
 			text, continued := retryContext(s.tr.Attempts)
-			plan.prompt, plan.continued = s.t.Prompt+text, continued
+			plan.prompt, plan.continued = prompt+text, continued
 			where := "fresh worktree"
 			if s.slots {
 				where = "slot reset to the base"
@@ -441,7 +460,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			switch {
 			case s.slots && s.slot != nil:
 				// The last attempt left nothing uncommitted, so -C drops only its commit; ignored build output stays.
-				if _, err := gitOut(s.ctx, s.slot.Path, "switch", "-q", "-C", s.tr.Branch, "--end-of-options", s.base); err != nil {
+				if _, err := gitOut(s.ctx, s.slot.Path, "switch", "-q", "-C", s.tr.Branch, "--end-of-options", s.taskBase); err != nil {
 					return s.fail(err)
 				}
 			case s.slots:
@@ -454,7 +473,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 					}
 					return err
 				}
-				got, err := takeSlotFlow(s.ctx, s.spec, s.batchID, s.kept, s.t.ID, s.tr.Branch, s.root, s.base, s.fw, s.notify, made)
+				got, err := takeSlotFlow(s.ctx, s.spec, s.batchID, s.kept, s.t.ID, s.tr.Branch, s.root, s.taskBase, s.fw, s.notify, made)
 				if err != nil {
 					if s.tr.BranchMade {
 						s.tr.Error = err.Error() // the branch is left: say so even when canceled
@@ -480,7 +499,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 						return s.fail(err)
 					}
 				}
-				if err := addWorktree(s.ctx, s.root, s.tr, s.base); err != nil {
+				if err := addWorktree(s.ctx, s.root, s.tr, s.taskBase); err != nil {
 					return s.fail(err)
 				}
 				cur := s.tr
@@ -500,6 +519,21 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			s.tr.Commit = ""
 		}
 		task.Dir = s.tr.Worktree
+		if planner != nil {
+			if s.tr.Plan == nil {
+				if err := s.planStage(task, planner); err != nil {
+					return s.fail(fmt.Errorf("plan stage: %w", err))
+				}
+				guard.base, guard.locked, guard.deleted = s.taskBase, s.tr.Plan.Files, s.planDeleted
+			}
+			if s.tr.Commit == "" {
+				s.tr.Commit = s.taskBase
+			}
+			plan.base, plan.planned = s.taskBase, true
+			if err := putPlan(s.ctx, task.Dir, s.planText); err != nil {
+				return s.fail(fmt.Errorf("writing .hrn/plan.md for attempt: %w", err))
+			}
+		}
 		s.notify(Event{Task: s.t.ID, Kind: "start", Text: fmt.Sprintf("%s in %s", name, s.tr.Worktree)})
 
 		// Copy slices: workers append while records are saved.
@@ -533,6 +567,9 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 		// Agents can reset the branch; retain old commits only on failure or missing worktrees.
 		if _, gone := os.Stat(task.Dir); err == nil && (out.commit != "" || gone == nil) {
 			s.tr.Commit = out.commit
+			if s.tr.Commit == "" && s.tr.Plan != nil {
+				s.tr.Commit = s.tr.Plan.Commit
+			}
 		}
 		switch {
 		case err != nil:
@@ -627,6 +664,21 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 
 func (s *taskRun) finish(end taskEnd) TaskResult {
 	status, text := end.status, end.text
+	if s.tr.Plan != nil && s.tr.Plan.RunID != "" {
+		if err := removePlanFile(s.tr.Worktree); err != nil {
+			msg := "removing .hrn/plan.md: " + err.Error()
+			s.tr.Error = strings.TrimSpace(s.tr.Error + "\n" + msg)
+			text += " · " + msg
+			if s.slot != nil {
+				s.kept.add(s.slot.Lease.Holder)
+				text += fmt.Sprintf(" · slot %d kept", s.slot.N)
+				s.slot = nil
+			}
+			if status == StatusPass {
+				status = StatusError
+			}
+		}
+	}
 	if s.slot != nil {
 		if err := giveBack(*s.slot, s.base); err != nil {
 			s.kept.add(s.slot.Lease.Holder)
@@ -942,17 +994,22 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 			notify(Event{Task: id, Kind: "gate", Text: "✓ " + gr.Command})
 		}
 	}
-	if len(guard.globs) > 0 && att.Result.Status == agent.StatusOK {
+	if (len(guard.globs) > 0 || len(guard.locked) > 0) && att.Result.Status == agent.StatusOK {
 		changed, err := changedProtected(ctx, task.Dir, guard)
-		att.Protected = changed
-		if len(changed) > 0 {
-			notify(Event{Task: id, Kind: "gate", Text: "! protected files changed: " + strings.Join(changed, ", ")})
+		locked, lockErr := changedLocked(ctx, task.Dir, guard)
+		att.Protected = unionPaths(changed, locked)
+		if len(att.Protected) > 0 {
+			notify(Event{Task: id, Kind: "gate", Text: "! protected files changed: " + strings.Join(att.Protected, ", ")})
 		}
 		if len(changed) > 0 && !(guard.fail && pass) {
 			fw.Emit(protectedInfo(id, plan.number, as, changed))
 		}
-		if guard.fail && pass && (err != nil || len(changed) > 0) {
-			gr := protectGate(guard, changed, err)
+		checked, failed, checkErr := guard.locked, locked, lockErr
+		if guard.fail && pass {
+			checked, failed, checkErr = unionPaths(guard.globs, checked), att.Protected, errors.Join(err, lockErr)
+		}
+		if checkErr != nil || len(failed) > 0 {
+			gr := protectGate(protection{globs: checked}, failed, checkErr)
 			att.Gates = append(att.Gates, gr)
 			att.Result.Evidence = append(att.Result.Evidence, kernel.NewEvidence("gate", gr.Command, []byte(gr.Output)))
 			fw.Emit(gateEvent(id, plan.number, len(att.Gates), as, gr))
@@ -986,17 +1043,24 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 	}
 
 	// Commit failed work so worktree removal cannot lose it.
-	sha, note, commitErr := commitChanges(task.Dir, plan.branch, plan.commit)
+	mode := commitAttempt
+	if plan.planned {
+		mode = commitPlannedAttempt
+	}
+	sha, note, commitErr := commitWorktree(task.Dir, plan.branch, plan.commit, mode)
 	if note != "" {
 		// No retry may remove or reuse the worktree holding the work.
 		att.Error = strings.TrimSpace(att.Error + "\n" + note)
 		fw.Emit(flow.Event{Step: as, Parent: TaskStep(id), Kind: flow.KindAttempt, Task: id, Attempt: plan.number, Status: flow.StatusFailed, Reason: attemptEndReason(att), Text: firstLineOf(note)})
 		return attemptOutcome{att: att, keepWorktree: true}, fmt.Errorf("%s (%s)", note, task.Dir)
 	}
-	if sha == "" && commitErr == nil {
+	if (sha == "" || plan.planned && att.AgentCommitted) && commitErr == nil {
 		sha, note, commitErr = agentCommit(task.Dir, plan.branch, plan.base)
 		if note != "" {
 			att.Error = strings.TrimSpace(att.Error + "\n" + note)
+			if plan.planned {
+				commitErr = errors.New(note)
+			}
 		}
 	}
 	if commitErr != nil {

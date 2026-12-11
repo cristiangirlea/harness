@@ -404,7 +404,10 @@ could start because its provider was unavailable, it exits non-zero and names th
 Task ids and variant names take letters, digits, `_` and `-`: dots separate the parts of
 a cell id. `retry` is refused in an eval spec, because a retried cell would score the
 harness rather than the backend, and for the same reason an eval sets `no_switch`: a cell
-whose backend reaches its usage limit ends `limited`. The `context` column counts prompt tokens and cache
+whose backend reaches its usage limit ends `limited`, and a cell whose backend has less than
+10% left in a current 5h or weekly window is not started, its error naming the window: it
+counts as did not start, `rerun_unstarted` retries it, and an eval where no cell started exits
+non-zero. The `context` column counts prompt tokens and cache
 reads together, which is what the model was given rather than what was billed at full
 rate.
 

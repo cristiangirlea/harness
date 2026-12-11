@@ -297,6 +297,51 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-11: #1019, a new run with retrieval on stays on its own limited backend (PR #1036). Its
+  knowledge version is bound to its backend and model, so at a remembered limit it waits for that
+  backend's reset under `wait_limit` and is otherwise refused before it starts (CLI exit 2, an MCP
+  error result), naming the pin, a longer wait and `--no-switch`. Starting it on the limited
+  backend instead was tried and dropped in review: after the limit, the carry-on step refuses the
+  partner as intended, so the run would end on an error about a switch nobody asked for.
+  `--no-switch` is the way past a limit remembered too broadly (#1017). Project-server runs go
+  through `hrn exec --worker`, which never switches by limits. Batches already refused the move.
+  Continuations, carry-ons and batch tasks still do not wait for their own reset while the
+  partner is ready: #1034.
+- 2026-12-11: #1030, a relative `dir` in `hrn mcp`'s `run` (PR #1031). `run` and `batch` share
+  one rule: a relative `dir` is under `--dir`, never the folder a shared server process happened to
+  start in. On Windows `\repo` takes the `--dir` drive and `C:repo` is refused, since both would
+  otherwise read process state. The project-profile server passes its validated absolute `--dir`,
+  so a relative profile `workspace` is not resolved a second time.
+- 2026-12-10: #1023, `hrn mcp --http` (PR #1025). One loopback server for every session, so a
+  machine with many sessions open runs one hrn instead of one each. It speaks the 2025-06-18
+  Streamable HTTP revision: clients that first try the stateless 2026-07-28 one get a 400 and fall
+  back to `initialize`. A bearer token from a file on every request, loopback `Host` and `Origin`
+  only, no `--allow-dangerous-runs`. A call without `dir` runs in the server's `--dir`, and runs
+  inherit the server's environment, not the calling session's. Each stream's keep-alive goroutine
+  is joined before its handler returns, so nothing writes to a finished response.
+- 2026-12-10: #1024, a plan stage on batch tasks (PR #1026). One backend plans and writes the
+  tests, another implements, so a strong backend can do the thinking and a cheaper or local one
+  the typing. The planner runs in `auto` mode with the task's `hide` globs, writes the ignored
+  `.hrn/plan.md` and its tests, and is committed as `<id>: plan`; that commit is the base for
+  every attempt and fresh retry, and the files it changed are locked by exact path (changed,
+  deleted or recreated all fail the protect gate). Planner changes to the task's `protect` globs
+  are recorded under `protected` and never fail the plan. `retry_k` of 2 or more is refused with
+  a plan, since best-of-k would race several implementers on one plan. A failed plan's leftovers
+  are kept as `<id>: plan (failed)`, except when the hidden files could not be put back, where the
+  tree is kept as it is, as attempts keep theirs. Tests use fake backends; a real planner run was
+  tried once by hand.
+- 2026-12-07: #1016, runs move off a plan under 10% left (PR #1018). The figure is the 10% the
+  Backends card already shows as low, raised from 5%, which one run could spend. A maintainer
+  decided that a run whose backend is named (`-b`, the MCP `backend` field) moves too instead of
+  warning, since agent-started runs always name one; the named model is dropped on the move.
+  Runs that stay put: `--no-switch`, backends with named accounts (their own
+  `account_reserve_percent`), and runs with retrieval on, since a knowledge version is bound to
+  its backend and model (the project server's runs among them). A `no_switch` batch attempt,
+  every eval cell among them, is not started under 10%: the cell counts as did not start, has no
+  cost, is retried by `rerun_unstarted` and is left out of setup comparisons. `wait_limit` does
+  not wait for a low window, only for remembered limits. Found on the way: #1017 (a one-model
+  limit blocks the whole claude backend) and #1019 (a retrieval-pinned run at a remembered limit
+  moves and fails).
 - 2026-11-24: #883, a version on run records and on the listed `--json` outputs (PR #1004),
   contracts C5 and C6 of #878. Run records carry `record_version` 1, read leniently: no load
   refuses an old or newer record. `show`, `show --usage`, `flow`, `batch`, `batch show`, `eval

@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   changes:
-    # Whether this event changes anything but documentation Markdown (the allowlist below).
+    # Whether this event changes anything but documentation (the allowlist in scripts/docs-only.sh).
     # Such a change builds and tests nothing: the required test jobs still run and report,
     # skipping their steps, so the ruleset's checks pass; the other jobs are skipped. Anything
     # unclear counts as code.
@@ -31,9 +31,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          # Only documentation counts as Markdown here, by an allowlist: Markdown at the top
-          # level except AGENTS.md, under docs/, and the two server READMEs. Other .md files can
-          # be inputs (the check skill's commands, embedded watch assets, chart templates).
+          # scripts/docs-only.sh holds the allowlist; its test runs first, so a broken copy in this
+          # change cannot skip the change. Anything it cannot decide is code.
           # --no-renames shows both sides of a rename; -z keeps every name unquoted and whole.
           code=true
           case "$EVENT" in
@@ -42,22 +41,13 @@ jobs:
             *) range="" ;;
           esac
           list="$RUNNER_TEMP/changed"
-          if [ -n "$range" ] && git -c core.quotePath=false diff --no-renames --name-only -z "$range" > "$list" && [ -s "$list" ]; then
+          if [ -n "$range" ] && git -c core.quotePath=false diff --no-renames --name-only -z "$range" > "$list" \
+            && bash scripts/docs-only_test.sh > /dev/null \
+            && answer=$(bash scripts/docs-only.sh < "$list") && [[ "$answer" == *'"code":false'* ]]; then
             code=false
-            while IFS= read -r -d '' f; do
-              case "$f" in
-                AGENTS.md) code=true ;;
-                */*) case "$f" in
-                       docs/*.md | server/README.md | server/deploy/README.md) ;;
-                       *) code=true ;;
-                     esac ;;
-                *.md) ;;
-                *) code=true ;;
-              esac
-            done < "$list"
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "changes beyond documentation Markdown: $code"
+          echo "changes beyond documentation: $code"
 
   test:
     needs: changes
@@ -79,9 +69,9 @@ jobs:
         run: |
           echo "The changes job did not decide (result: ${{ needs.changes.result }}); failing closed."
           exit 1
-      - name: Markdown only, nothing to build or test
+      - name: documentation only, nothing to build or test
         if: needs.changes.outputs.code == 'false'
-        run: echo "This change touches only Markdown; the build and tests are skipped."
+        run: echo "This change touches only documentation; the build and tests are skipped."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: needs.changes.outputs.code == 'true'
         with:
@@ -168,7 +158,7 @@ jobs:
 
   privacy:
     # No personal folders, local work paths or narration of a person in tracked files. It runs
-    # on every change, Markdown-only ones included, since that is where such text comes back.
+    # on every change, documentation-only ones included, since that is where such text comes back.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     steps:

@@ -32,6 +32,33 @@ func (writer) Run(_ context.Context, task agent.Task, emit func(agent.Event)) ag
 
 func init() { agent.Register(writer{}) }
 
+type planner struct{}
+
+func (planner) Name() string            { return "mcp-planner" }
+func (planner) Detect() (string, error) { return "stub", nil }
+func (planner) Run(_ context.Context, task agent.Task, _ func(agent.Event)) agent.Result {
+	if err := os.WriteFile(filepath.Join(task.Dir, ".hrn", "plan.md"), []byte("plan"), 0o644); err != nil {
+		return agent.Result{Status: agent.StatusError, Error: err.Error()}
+	}
+	return agent.Result{Status: agent.StatusOK}
+}
+
+func TestBatchToolRunsSpecPlanAndHonorsTaskOptOut(t *testing.T) {
+	agent.Register(planner{})
+	s := connect(t, gitRepo(t))
+	res := s.call(t, "batch", `{"spec":{"backend":"mcp-writer","plan":{"backend":"mcp-planner"},
+		"tasks":[{"id":"a","prompt":"alpha"},{"id":"b","prompt":"beta","plan":{"off":true}}]}}`)
+	if res.IsError {
+		t.Fatal(res.Text())
+	}
+	s.mu.Lock()
+	progress := strings.Join(s.progress, "\n")
+	s.mu.Unlock()
+	if !strings.Contains(progress, "[a] plan: mcp-planner · ok") || strings.Contains(progress, "[b] plan:") {
+		t.Fatalf("batch progress = %s", progress)
+	}
+}
+
 func gitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -201,14 +228,24 @@ func TestTheBatchSpecDescriptionNamesWorktrees(t *testing.T) {
 func TestDecodeSpecResolvesDirAgainstTheWorkspace(t *testing.T) {
 	base := t.TempDir()
 	abs := t.TempDir()
-	for _, tc := range []struct{ dir, want string }{
+	cases := []struct{ dir, want string }{
 		{"", base},
 		{"sub", filepath.Join(base, "sub")},
+		{"../sibling", filepath.Join(filepath.Dir(base), "sibling")},
 		{abs, abs},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, struct{ dir, want string }{`\rooted`, filepath.VolumeName(base) + `\rooted`})
+	}
+	for _, tc := range cases {
 		spec, err := decodeSpec([]byte(`{"dir":`+quote(tc.dir)+`,"tasks":[{"prompt":"x"}]}`), base)
 		if err != nil || spec.Dir != tc.want {
 			t.Errorf("dir %q: got %q %v, want %q", tc.dir, spec.Dir, err, tc.want)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if _, err := decodeSpec([]byte(`{"dir":"C:sub","tasks":[{"prompt":"x"}]}`), base); err == nil || !strings.Contains(err.Error(), "drive-relative") {
+			t.Errorf("a drive-relative dir should be refused: %v", err)
 		}
 	}
 }

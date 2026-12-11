@@ -91,9 +91,11 @@ Usage:
                                  spoken commands; serves hrn watch on loopback unless one already does;
                                  --voice as for hrn watch
   hrn bot stats                   your level, this week's experience and your badges, from hrn's records
-  hrn mcp [--dir PATH] [--allow-dangerous-runs] [--retrieval-profile FILE]
+  hrn mcp [--dir PATH] [--allow-dangerous-runs] [--retrieval-profile FILE] [--http HOST:PORT --token-file FILE]
                                  serve hrn as an MCP server on stdio; --dir is the default workspace (default: current
-                                 directory); allow_dangerous is refused unless --allow-dangerous-runs is given
+                                 directory); allow_dangerous is refused unless --allow-dangerous-runs is given;
+                                 --http serves Streamable HTTP at /mcp on a loopback address instead, to clients
+                                 sending "Authorization: Bearer" with the token in --token-file
   hrn batch [flags] <tasks.json>  run tasks in parallel, each in its own git worktree, with gates and retries
   hrn batch show [--json] <id>    reprint a batch's table, while it runs or afterwards
   hrn batch diff <id> <task-id>   what one task changed, as a diff on stdout
@@ -367,10 +369,9 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 
 	// Resolve replacement before continuation planning; the requested model belongs to the original backend.
 	var routed string
-	named := backend != ""
 	plan := followup.Plan{Account: *account}
 	if *continueID != "" {
-		req := followup.Request{RunID: *continueID, Backend: backend, Named: named, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
+		req := followup.Request{RunID: *continueID, Backend: backend, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
 		chosen, reason, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
 		if err != nil {
 			return 2, err
@@ -442,16 +443,21 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
-		backend, routed, bothOut = followup.ChooseWaiting(backend, named)
+		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval)
+		// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
+		pinned := bothOut && followup.RetrievalOn(opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
-			waited, err := waitToStart(parent, meant, routed, waits)
+			waited, err := waitToStart(parent, meant, routed, !pinned, waits)
 			if err != nil {
 				return 1, err
 			}
 			routed = waited.note
 			if waited.ok {
-				backend = waited.backend
+				backend, pinned = waited.backend, false
 			}
+		}
+		if pinned {
+			return 2, fmt.Errorf("run: %s; not started: a --wait-limit past the reset waits for it, or --no-switch starts it there anyway", routed)
 		}
 		if backend != meant {
 			if routedBy != nil {
@@ -625,12 +631,12 @@ type waitedStart struct {
 	backend, note string
 }
 
-// waitToStart waits for the soonest remembered reset when a new run's backend and partner are both limited; one that cannot wait starts as before.
-func waitToStart(parent context.Context, meant, why string, waits *followup.Budget) (waitedStart, error) {
+// waitToStart waits for the soonest remembered reset when a new run cannot start, counting the partner's only when partner is set.
+func waitToStart(parent context.Context, meant, why string, partner bool, waits *followup.Budget) (waitedStart, error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	def := resolve.DefaultBackendNameIn(runlog.Home())
-	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: true}, nil, waits, func(r followup.Reset) {
+	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: partner}, nil, waits, func(r followup.Reset) {
 		fmt.Fprintf(os.Stderr, "hrn: %s; waiting for %s\n", why, r)
 	})
 	switch {
@@ -1075,6 +1081,8 @@ func cmdMCP(args []string) error {
 	// Only the operator may lift the calling agent's guard, never a tool call.
 	dangerous := fs.Bool("allow-dangerous-runs", false, "")
 	profile := fs.String("retrieval-profile", "", "Project-scoped retrieval profile JSON (no credentials).")
+	httpAddr := fs.String("http", "", "")
+	tokenFile := fs.String("token-file", "", "")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -1087,6 +1095,23 @@ func cmdMCP(args []string) error {
 	}
 	if *profile != "" && *dangerous {
 		return fmt.Errorf("--retrieval-profile cannot be combined with --allow-dangerous-runs")
+	}
+	if *httpAddr == "" && *tokenFile != "" {
+		return errors.New("--token-file needs --http")
+	}
+	if *httpAddr != "" && *tokenFile == "" {
+		return errors.New("--http needs --token-file: every request must carry its token")
+	}
+	// A server every session shares never lifts the calling agent's guard.
+	if *httpAddr != "" && *dangerous {
+		return errors.New("--http cannot be combined with --allow-dangerous-runs")
+	}
+	var token string
+	if *httpAddr != "" {
+		var err error
+		if token, err = readMCPToken(*tokenFile); err != nil {
+			return err
+		}
 	}
 	newServer := hrnmcp.NewServer
 	if *dangerous {
@@ -1106,6 +1131,13 @@ func cmdMCP(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	if *httpAddr != "" {
+		ln, err := listenLoopback(*httpAddr)
+		if err != nil {
+			return err
+		}
+		return serveMCPHTTP(ctx, server, ln, token, abs)
+	}
 	fmt.Fprintln(os.Stderr, "hrn mcp: serving on stdio, workspace", abs)
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
 		return err
@@ -1293,7 +1325,15 @@ func evalUnavailableProviders(res batch.Result) string {
 	seen := map[string]bool{}
 	for _, task := range res.Tasks {
 		if len(task.Attempts) == 0 {
-			return ""
+			// A cell skipped for its plan's quota never started either.
+			if task.Status != batch.StatusFail || task.Error == "" {
+				return ""
+			}
+			if !seen[task.Error] {
+				seen[task.Error] = true
+				reasons = append(reasons, task.Error)
+			}
+			continue
 		}
 		for _, attempt := range task.Attempts {
 			if attempt.DidNotStart == "" {

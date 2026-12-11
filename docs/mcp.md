@@ -61,6 +61,44 @@ The server refuses `allow_dangerous` on `run` and `batch`, and leaves it out of 
 arguments, unless it was started with `--allow-dangerous-runs`: the host that calls it is
 an agent, and lifting [the guard](permissions.md#the-guard-for-every-backend) is yours to decide.
 
+#### One server for every session (`--http`)
+
+Over stdio each host session starts its own `hrn mcp`. With many sessions open on one machine,
+`--http` runs a single server that all of them reach over MCP Streamable HTTP:
+
+```bash
+hrn mcp --dir /path/to/project --http 127.0.0.1:8745 --token-file ~/.config/hrn-mcp.token
+claude mcp add-json hrn '{"type":"http","url":"http://127.0.0.1:8745/mcp","headers":{"Authorization":"Bearer <token>"}}'
+```
+
+- The address must be loopback (`127.0.0.1`, `::1` or `localhost`); anything else is refused.
+- The token file holds one token of at least 32 visible ASCII characters; a trailing line break
+  is allowed. Every request must send `Authorization: Bearer <token>`, or it gets 401. Keep the
+  file readable by your account only.
+- A `Host` or `Origin` other than loopback gets 403, so a web page cannot reach the server
+  through a DNS name that points at 127.0.0.1.
+- Sessions follow the protocol: `initialize` returns `Mcp-Session-Id`, later requests must send
+  it (400 without, 404 for an unknown or ended one), and `DELETE` ends a session. `GET` gets 405:
+  there is no server-initiated stream.
+- A request's progress and any question a tool asks the client (elicitation) travel on that
+  request's SSE response; a client that accepts only `application/json` gets the answer alone,
+  and a tool that needs to ask it fails at once.
+- `notifications/cancelled`, or the client closing the request, cancels the tool call.
+- One JSON-RPC message per request (no batches), at most 4 MiB.
+- `--http` cannot be combined with `--allow-dangerous-runs`: a server every session shares never
+  accepts `allow_dangerous`. Everything else is as on stdio, including `batch` gate commands,
+  which run as you: anyone holding the token can ask for them.
+- One server serves sessions in different folders: a `run` call or `batch` spec without `dir` uses
+  the server's `--dir`, not the calling session's folder (a continuation keeps its earlier run's
+  folder), so pass `dir` for any other workspace: a full path, or one relative to the server's
+  `--dir`, in `run` as in `batch` (on Windows `\repo` is on the `--dir` drive, and a
+  drive-relative `C:repo` is refused). Runs start from the server's environment, not the
+  session's: set `HRN_HOME`, `HRN_OWNER` and the agent CLIs' variables where the server is started,
+  and restart it after changing them.
+- `localhost` is bound as `127.0.0.1`. A body upload and each write to a stream have 30 seconds;
+  a client that stops reading cancels its call. Sessions idle for 24 hours end, and past 256
+  open sessions the least recently used one ends; ending a session cancels its running calls.
+
 Tool results are limited to 128 KiB of encoded JSON. Larger results return a
 `result_too_large` tool error with the size, limit and a hint; for `show`, pass
 `"events": false`, or run `hrn show <run id>` in a terminal for the full replay.
@@ -79,7 +117,7 @@ Unknown arguments to `run`, `runs`, `show`, `flow`, `batch`, `batch_show` and `b
 | `show` | `run_id`, `events` | Task, event transcript and result of one run. |
 | `flow` | `id`, `level` | A run or batch execution tree with recorded reasons and next steps; level defaults to `technical` (`simple`, `technical` or `debug`). Text over 64 KiB is cut, and then the structured tree is left out with `truncated: true`; use a lower level or `hrn flow --json`. |
 | `backends` | — | Availability and remembered limits, plus per-backend `enabled` and `default` booleans. Named accounts appear under `accounts` with their name, quota summary and, when limited, `limited_until`. The top-level `default` string names the backend selected for a fresh run. |
-| `batch` | `spec` | Runs a batch spec, the same JSON as a batch file, and blocks until every task is done: one line per task (status, backend, attempts, the gate that failed, branch and commit) and the batch id. Task outcomes stream back as progress. |
+| `batch` | `spec` | Runs a batch spec, the same JSON as a batch file. The spec or a task can set [`plan`](batches.md#a-plan-stage) with `backend`, optional `model`, `effort` and `prompt`, or `{"off": true}` on a task. Blocks until every task is done: one line per task (status, backend, attempts, the gate that failed, branch and commit) and the batch id. Task outcomes stream back as progress. |
 | `batch_show` | `batch_id`, `task`, `limit` | No id: recent batches. An id: its tasks. An id and a task: that task's diff and its untracked files. |
 | `batch_merge` | `batch_id`, `tasks`, `squash` | Merges the passing branches into the repository's current branch, stopping at the first conflict with the tree put back. |
 | `remote_submit` | `tenant_id`, `project_id`, `prompt`, `base_ref`, `idempotency_key`, `max_cost_usd`, optional `max_turns` | Queue an asynchronous job and return its durable ID. |

@@ -19,7 +19,7 @@ const (
 )
 
 func commitBlock(task Task) string {
-	if task.Mode == ModeReadOnly {
+	if task.Mode == ModeReadOnly || task.NoCommit {
 		return ""
 	}
 	policy := defaultCommitPolicy + "\n" + precedenceLine

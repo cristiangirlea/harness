@@ -568,7 +568,7 @@ func saidInfo(t *testing.T, id, want string) bool {
 	return false
 }
 
-func TestRunOnANamedNearlySpentBackendWarnsAndStays(t *testing.T) {
+func TestRunOnANamedNearlySpentBackendStartsOnTheOtherOne(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t)
 	nearlySpentCodex(t)
@@ -580,11 +580,112 @@ func TestRunOnANamedNearlySpentBackendWarnsAndStays(t *testing.T) {
 			first = r
 		}
 	}
-	if first.Backend != "codex" {
-		t.Fatalf("first run on %q, want codex as named", first.Backend)
+	if first.Backend != "claude" {
+		t.Fatalf("first run on %q, want claude: codex is nearly spent", first.Backend)
 	}
-	if !saidInfo(t, first.ID, "running on codex as named") {
-		t.Error("the run does not warn that codex is nearly spent")
+	if !saidInfo(t, first.ID, "codex has 2.0% of its 5h window left") {
+		t.Error("the run does not say why it started on claude")
+	}
+}
+
+// pinnedRun is a run with retrieval on, bound to codex and model m-1 by its knowledge version.
+func pinnedRun(dir string, extra ...string) []string {
+	args := []string{"-b", "codex", "-m", "m-1", "--retrieval", "required", "--retrieval-tenant", "t", "--retrieval-project", "p",
+		"--retrieval-revision", "0123456789012345678901234567890123456789", "--retrieval-version", "v-1", "-C", dir}
+	return append(append(args, extra...), "fix", "it")
+}
+
+func TestARetrievalPinnedRunIsRefusedOnItsLimitedBackend(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t)
+	if err := limits.Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	code, err := cmdRun(pinnedRun(t.TempDir()))
+	if code != 2 || err == nil {
+		t.Fatalf("code=%d err=%v, want a refusal", code, err)
+	}
+	for _, want := range []string{"codex is at its usage limit", "to keep its retrieval pin", "--wait-limit", "--no-switch"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	if recs, _ := runlog.List(5); len(recs) != 0 {
+		t.Fatalf("a refused run recorded %d runs, the first on %s", len(recs), recs[0].Backend)
+	}
+	// --no-switch is the way to try a limit that may have lifted.
+	cmdRun(pinnedRun(t.TempDir(), "--no-switch"))
+	if recs, _ := runlog.List(5); len(recs) != 1 || recs[0].Backend != "codex" || recs[0].Task.Model != "m-1" {
+		t.Fatalf("--no-switch did not start it on codex with m-1: %+v", recs)
+	}
+}
+
+func TestARetrievalPinnedRunIsRefusedWhenNoWaitCanStartIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		accounts bool
+		extra    []string
+		want     string
+	}{
+		"wait shorter than the reset": {extra: []string{"--mode", "auto", "--wait-limit", "1m"}, want: "not waiting"},
+		"every account limited":       {accounts: true, want: "codex accounts are all at their usage limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HRN_HOME", t.TempDir())
+			t.Setenv("HRN_SERVER_URL", "")
+			standIn(t)
+			t.Setenv(tools.GuardedVar, "") // the test is the operator, who may set wait_limit
+			limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
+			if tc.accounts {
+				p := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {{Name: "a", Home: t.TempDir()}, {Name: "b", Home: t.TempDir()}}}}
+				if err := prefs.Save(runlog.Home(), p); err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range []string{"a", "b"} {
+					if err := limits.NoteAccount("codex", a, limited); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else if err := limits.Note("codex", limited); err != nil {
+				t.Fatal(err)
+			}
+			code, err := cmdRun(pinnedRun(t.TempDir(), tc.extra...))
+			if code != 2 || err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "to keep its retrieval pin; ") ||
+				!strings.Contains(err.Error(), "not started") {
+				t.Fatalf("code=%d err=%v, want a refusal saying %q", code, err, tc.want)
+			}
+			if recs, _ := runlog.List(5); len(recs) != 0 {
+				t.Fatalf("a refused run recorded %d runs", len(recs))
+			}
+		})
+	}
+}
+
+func TestARetrievalPinnedRunWaitsOnlyForItsOwnResetBeforeItStarts(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t)
+	t.Setenv(tools.GuardedVar, "") // the test is the operator, who may set wait_limit
+	slept := fakeWait(t)
+	var claudeCalls atomic.Int32
+	agent.Register(scripted{"claude", func(agent.Task) agent.Result {
+		claudeCalls.Add(1)
+		return agent.Result{Status: agent.StatusOK, Final: "finished", Turns: 1}
+	}})
+	for b, in := range map[string]time.Duration{"codex": 50 * time.Second, "claude": 20 * time.Second} {
+		if err := limits.Note(b, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(in)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmdRun(pinnedRun(t.TempDir(), "--mode", "auto", "--wait-limit", "2m"))
+	if claudeCalls.Load() != 0 {
+		t.Fatal("the pinned run started on claude after claude's sooner reset")
+	}
+	if len(*slept) == 0 || (*slept)[0] < 50*time.Second+followup.WaitMargin-5*time.Second {
+		t.Fatalf("slept %v, want a wait for codex's reset in 50s plus the margin", *slept)
+	}
+	if recs, _ := runlog.List(5); len(recs) == 0 || recs[len(recs)-1].Backend != "codex" || recs[len(recs)-1].Task.Model != "m-1" {
+		t.Fatalf("runs %+v, want the first on codex with m-1", recs)
 	}
 }
 

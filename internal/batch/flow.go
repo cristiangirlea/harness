@@ -80,6 +80,11 @@ func Timeline(v owner.Viewer, id string) ([]flow.Event, error) {
 	var hidden []string
 	var streams [][]flow.Event
 	for _, t := range res.Tasks {
+		if t.Plan != nil && t.Plan.RunID != "" {
+			if rec, err := runlog.LoadFor(v, t.Plan.RunID); err == nil {
+				runs[t.Plan.RunID] = rec
+			}
+		}
 		for i, a := range t.Attempts {
 			if a.RunID == "" {
 				continue
@@ -137,6 +142,20 @@ func FlowOf(res Result, runs map[string]runlog.Record) []flow.Event {
 		ts := TaskStep(t.ID)
 		out = append(out, at(flow.Event{Time: res.Started, Step: ts, Parent: BatchStep, Kind: flow.KindTask, Task: t.ID,
 			Status: flow.StatusStarted, Name: t.ID, Text: promptLine(t.Prompt), Reason: purposeReason(t.Purpose)}))
+		if p := t.Plan; p != nil {
+			e := planEvent(t.ID, *p)
+			e.Time = res.Started
+			if r, ok := runs[p.RunID]; ok {
+				e.Time = r.Started
+			}
+			start := e
+			start.Status, start.Text = flow.StatusStarted, ""
+			out = append(out, at(start))
+			if e.Status.Done() {
+				e.Time = e.Time.Add(p.Result.Duration)
+				out = append(out, at(e))
+			}
+		}
 		for i, a := range t.Attempts {
 			n := i + 1
 			as := AttemptStep(t.ID, n)

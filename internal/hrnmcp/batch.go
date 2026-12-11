@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/tools"
 )
 
-const specDescription = `A batch spec, the same JSON as an hrn batch file. Fields: tasks (required; each has prompt, and optionally id, purpose (review, debug, implement, refactor, test, research, plan, ops; otherwise a leading Purpose: category header is used), backend, gate, retry, expect, protect, protect_mode and any run option), and on the spec: dir, parallel (default 4), backend, gate (commands that must exit 0 in each worktree), retry (backends to try after a failed attempt), protect (globs of the files the gates rely on, such as **/*_test.go), protect_mode (report, the default, or fail: what an attempt that changed or removed one of them gets), allow_dirty, worktrees ("slots", the default: each task runs in one of the repository's reusable slots, which keep their build output, and gives it back when it ends; "fresh": a new worktree per task, kept until hrn batch rm), and the run options (model, mode, max_turns, effort, timeout, max_cost_usd, ...) every task starts from. mode defaults to auto here too, because nothing can approve a prompt inside a batch; use yolo when a task must build or test. Unknown fields are refused, so a misspelt one cannot be silently ignored.`
+const specDescription = `A batch spec, the same JSON as an hrn batch file. Fields: tasks (required; each has prompt, and optionally id, purpose (review, debug, implement, refactor, test, research, plan, ops; otherwise a leading Purpose: category header is used), backend, gate, retry, expect, protect, protect_mode, plan and any run option), and on the spec: dir, parallel (default 4), backend, gate (commands that must exit 0 in each worktree), retry (backends to try after a failed attempt), plan (a planner with backend and optional model, effort and prompt; a task plan replaces it, and off: true skips it), protect (globs of the files the gates rely on, such as **/*_test.go), protect_mode (report, the default, or fail: what an attempt that changed or removed one of them gets), allow_dirty, worktrees ("slots", the default: each task runs in one of the repository's reusable slots, which keep their build output, and gives it back when it ends; "fresh": a new worktree per task, kept until hrn batch rm), and the run options (model, mode, max_turns, effort, timeout, max_cost_usd, ...) every task starts from. mode defaults to auto here too, because nothing can approve a prompt inside a batch; use yolo when a task must build or test. Unknown fields are refused, so a misspelt one cannot be silently ignored.`
 
 func batchTool(defaultDir string, allowDangerous bool) mcp.Tool {
 	return mcp.Tool{
@@ -83,10 +84,25 @@ func decodeSpec(raw json.RawMessage, defaultDir string) (batch.Spec, error) {
 	}
 	if spec.Dir == "" {
 		spec.Dir = defaultDir
-	} else if !filepath.IsAbs(spec.Dir) {
-		spec.Dir = filepath.Join(defaultDir, spec.Dir)
+		return spec, nil
 	}
-	return spec, nil
+	var err error
+	spec.Dir, err = underDefault(defaultDir, spec.Dir)
+	return spec, err
+}
+
+// underDefault resolves a caller's dir without the server process's folder, which belongs to no caller.
+// A relative dir is under defaultDir, a rooted one without a drive is on defaultDir's drive, and a drive-relative one is refused.
+func underDefault(defaultDir, dir string) (string, error) {
+	switch {
+	case filepath.IsAbs(dir):
+		return dir, nil
+	case filepath.VolumeName(dir) != "":
+		return "", fmt.Errorf("dir %s: a drive-relative path; give a full path or one relative to %s", dir, defaultDir)
+	case os.IsPathSeparator(dir[0]):
+		return filepath.VolumeName(defaultDir) + dir, nil
+	}
+	return filepath.Join(defaultDir, dir), nil
 }
 
 func passed(res batch.Result) int {

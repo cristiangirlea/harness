@@ -31,6 +31,7 @@ type Spec struct {
 	GateTimeout agent.Duration `json:"gate_timeout,omitempty"`
 	Retry       []string       `json:"retry,omitempty"` // backends to try, in order, after a failed attempt
 	RetryK      int            `json:"retry_k,omitempty"`
+	Plan        *PlanSpec      `json:"plan,omitempty"`
 	// Protect uses slash globs relative to the repository.
 	Protect     []string `json:"protect,omitempty"`
 	ProtectMode string   `json:"protect_mode,omitempty"`
@@ -68,6 +69,7 @@ type Task struct {
 	GateTimeout agent.Duration `json:"gate_timeout,omitempty"`
 	Retry       []string       `json:"retry,omitempty"`
 	RetryK      int            `json:"retry_k,omitempty"`
+	Plan        *PlanSpec      `json:"plan,omitempty"`
 	Protect     []string       `json:"protect,omitempty"`
 	ProtectMode string         `json:"protect_mode,omitempty"`
 	Hide        []string       `json:"hide,omitempty"`
@@ -113,8 +115,9 @@ type TaskResult struct {
 	Slot     int    `json:"slot,omitempty"` // the ws slot Worktree is; 0 for a fresh worktree
 	// BranchMade proves ownership; save it before waiting for a slot.
 	BranchMade bool             `json:"branch_made,omitempty"`
-	Commit     string           `json:"commit,omitempty"` // the agent's changes; empty when it changed nothing
+	Commit     string           `json:"commit,omitempty"` // latest recorded task commit, including planner work
 	Attempts   []Attempt        `json:"attempts"`
+	Plan       *PlanResult      `json:"plan,omitempty"`
 	Candidates []RetryCandidate `json:"candidates,omitempty"`
 	Error      string           `json:"error,omitempty"`
 	Duration   time.Duration    `json:"duration_ns"`
@@ -283,6 +286,9 @@ func (s *Spec) normalize() error {
 	if err := checkBackends(s.Backend, &s.Retry); err != nil {
 		return err
 	}
+	if err := s.Plan.validate(); err != nil {
+		return err
+	}
 	if err := checkGates(s.Gate); err != nil {
 		return err
 	}
@@ -328,6 +334,17 @@ func (s *Spec) normalize() error {
 		}
 		if err := checkRetryK(t.RetryK); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)
+		}
+		if err := t.Plan.validate(); err != nil {
+			return fmt.Errorf("task %s: %w", t.ID, err)
+		}
+		if plan := t.planFor(s); plan != nil {
+			if max(t.RetryK, s.RetryK) >= 2 {
+				return fmt.Errorf("task %s: plan cannot be used with retry_k >= 2", t.ID)
+			}
+			if err := agent.CheckCompactWindow(plan.Backend, t.Options.Over(s.Options).CompactWindow); err != nil {
+				return fmt.Errorf("task %s: plan: %w", t.ID, err)
+			}
 		}
 		if err := checkBackends(t.Backend, &t.Retry); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)
