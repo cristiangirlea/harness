@@ -9,6 +9,10 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 
 ### Added
 
+- `hrn a2a` offers a small local subset of Agent2Agent 1.0, behind a token in `HRN_A2A_TOKEN`:
+  `hrn a2a` answers one fixture request on stdin, `hrn a2a serve RUN_ID` serves one run's state
+  over HTTP on 127.0.0.1, and `hrn a2a ask [SSH_ALIAS]` sends text for one read-only review by
+  Claude, locally or on another machine over SSH. It cannot submit or cancel tasks.
 - `hrn mcp --http ADDR --token-file FILE` serves hrn's MCP tools over Streamable HTTP on loopback,
   so one process serves every session on a machine instead of one per session over stdio. Every
   request needs the bearer token; a non-loopback `Host` or `Origin` gets 403, and the shared server

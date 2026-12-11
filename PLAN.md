@@ -297,6 +297,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-11: #1041, a local Agent2Agent subset as `hrn a2a` (PR #1042): a fixture, one run's
+  status over loopback and a one-turn read-only text review by Claude, locally or over SSH. Starting
+  real runs through A2A on a named backend is left out: it would turn a read-only channel into
+  remote code execution behind one shared token, so it waits for a maintainer's decision.
 - 2026-12-11: #1019, a new run with retrieval on stays on its own limited backend (PR #1036). Its
   knowledge version is bound to its backend and model, so at a remembered limit it waits for that
   backend's reset under `wait_limit` and is otherwise refused before it starts (CLI exit 2, an MCP
