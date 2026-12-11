@@ -27,8 +27,9 @@ The pull request template asks for the failure, change, evidence and review ques
 CI tests pull requests and pushes to `main` on standard GitHub-hosted Linux and Windows
 runners. Releases build on `ubuntu-latest`. These runners are free for public repositories;
 both workflows skip their jobs if the repository is private. No self-hosted runner is needed.
-A change that touches only documentation Markdown (top-level `*.md` except AGENTS.md, whose script
-index `scripts/verify.sh` checks; `docs/**/*.md`; `server/README.md`; `server/deploy/README.md`)
+A change that touches only documentation (top-level `*.md` except AGENTS.md, whose script
+index `scripts/verify.sh` checks; `docs/**/*.md`; `docs/images/**`; `server/README.md`;
+`server/deploy/README.md`)
 builds and tests nothing: CI's `changes` job decides, the required `test` jobs still report with
 their steps skipped, and the other jobs are skipped. Any other `.md` file counts as code.
 A new `Fuzz*` target is added to both `ci.yml` and `.claude/skills/check/SKILL.md`, and every
