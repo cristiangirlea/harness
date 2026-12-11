@@ -20,6 +20,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/mcp"
 	"github.com/cristiangirlea/harness/internal/prefs"
 	"github.com/cristiangirlea/harness/internal/resolve"
+	"github.com/cristiangirlea/harness/internal/retrieval"
 	"github.com/cristiangirlea/harness/internal/runlog"
 )
 
@@ -388,6 +389,51 @@ func TestRunToolDropsRoutedByWhenALimitMovesTheRoutedRun(t *testing.T) {
 	rec, _ := runlog.Load(id)
 	if rec.Backend != "claude" || rec.Task.Model != "" || rec.Task.Effort != "" || rec.RoutedBy != nil {
 		t.Errorf("ran on %s with model %q effort %q routed by %+v, want claude and no routed choice", rec.Backend, rec.Task.Model, rec.Task.Effort, rec.RoutedBy)
+	}
+}
+
+type forkingScripted struct{ scripted }
+
+func (forkingScripted) ForksSessions() bool { return true }
+
+func TestRunToolPinnedContinuationAtARememberedLimit(t *testing.T) {
+	dir := t.TempDir()
+	s := connect(t, dir)
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t)
+	slept := fakeWait(t)
+	agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
+		if task.ForkSession != "saved" {
+			t.Errorf("forked session %q, want saved", task.ForkSession)
+		}
+		return agent.Result{Status: agent.StatusOK, Final: "finished"}
+	}}})
+	first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(agent.Result{Backend: "codex", Status: agent.StatusOK, Session: "saved",
+		Retrieval: &retrieval.Record{Mode: "optional", Packet: &retrieval.Packet{VersionID: "v-1"},
+			Scope: retrieval.Scope{Backend: "codex", Model: "m-1", TenantID: "t", ProjectID: "p", Revision: strings.Repeat("a", 40)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(50 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	args := `{"prompt":"go on","mode":"auto","fresh":false,"continue_run_id":"` + first.ID() + `"`
+	refused := s.call(t, "run", args+`}`)
+	if !refused.IsError || !strings.Contains(refused.Text(), "retrieval pin") || !strings.Contains(refused.Text(), "usage limit") ||
+		!strings.Contains(refused.Text(), "not started") || len(*slept) != 0 {
+		t.Errorf("slept %v; want a refusal naming the pin and limit: %s", *slept, refused.Text())
+	}
+	res := s.call(t, "run", args+`,"wait_limit":"2m"}`)
+	if res.IsError || len(*slept) != 1 || (*slept)[0] < 75*time.Second {
+		t.Fatalf("slept %v; want a continuation after codex's reset: %s", *slept, res.Text())
+	}
+	id, _ := res.StructuredContent.(map[string]any)["run_id"].(string)
+	rec, err := runlog.Load(id)
+	if err != nil || rec.Backend != "codex" || rec.Continues != first.ID() || !strings.Contains(rec.RouteNote, "waited for codex") {
+		t.Fatalf("run=%+v err=%v, want codex to continue %s", rec, err, first.ID())
 	}
 }
 

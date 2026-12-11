@@ -178,18 +178,55 @@ func TestAfterCarriesALimitedRunOnToItsPartner(t *testing.T) {
 	}
 }
 
-func TestAfterRefusesToRepinRetrievalOnThePartner(t *testing.T) {
-	for _, mode := range []string{"required", "off"} {
+func TestPinnedFreshContinuationWaitsForItsNamedAccount(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {
+		{Name: "ready", Home: t.TempDir()}, {Name: "limited", Home: t.TempDir()},
+	}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := runlog.Create("codex", agent.Task{Dir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Close(agent.Result{Backend: "codex", Status: agent.StatusOK, Account: "ready",
+		Retrieval: &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	if err := limits.NoteAccount("codex", "limited", agent.Result{Status: agent.StatusLimited, LimitResets: until}); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{RunID: rec.ID(), Account: "limited", Fresh: true}
+	pick, why, scope, err := ChooseContinuation(req, false, "--fresh")
+	if err != nil || pick != req.Backend || !strings.Contains(why, "codex@limited is at its usage limit") || !strings.Contains(why, "retrieval pin") {
+		t.Errorf("pick=%q why=%q err=%v, want the account limit and pin reason", pick, why, err)
+	}
+	if scope != (WaitScope{Backend: "codex", Account: "limited", Pinned: true}) || !scope.soonest(time.Now(), nil).Until.Equal(until) {
+		t.Errorf("scope=%+v, want only the named account's reset", scope)
+	}
+	if _, _, scope, err := ChooseContinuation(req, true, "--fresh"); err != nil || scope != (WaitScope{}) {
+		t.Errorf("no-switch scope=%+v err=%v, want no pre-start wait", scope, err)
+	}
+}
+
+func TestAfterKeepsTheRetrievalPinAtAUsageLimit(t *testing.T) {
+	for _, mode := range []string{"required", "", "off"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("HRN_HOME", t.TempDir())
+			t.Setenv("HRN_SERVER_URL", "")
 			standIn(t, true, true)
+			slept := fakeSleep(t)
 			prev := agent.Task{Prompt: "fix the bug", Dir: t.TempDir(), Options: agent.Options{Retrieval: mode}}
 			rec, err := runlog.Create("codex", prev, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Error: "You've hit your usage limit.",
-				Retrieval: &retrieval.Record{Mode: "required", Packet: &retrieval.Packet{VersionID: "kv-7"}}}
+			res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Session: "saved", LimitResets: time.Now().Add(time.Hour),
+				Retrieval: &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}
 			if err := rec.Close(res); err != nil {
 				t.Fatal(err)
 			}
@@ -200,8 +237,19 @@ func TestAfterRefusesToRepinRetrievalOnThePartner(t *testing.T) {
 				}
 				return
 			}
-			if next != nil || err == nil || !strings.Contains(err.Error(), "kv-7") {
-				t.Fatalf("claude would repin silently: next = %+v, err = %v", next, err)
+			if next != nil || err != nil || !strings.Contains(why, "retrieval pin") || !strings.Contains(why, "usage limit") {
+				t.Errorf("without a wait: next=%+v why=%q err=%v, want the limit and pin reason", next, why, err)
+			}
+			prev.WaitLimit = agent.Duration(2 * time.Hour)
+			next, why, err = After(rec.ID(), "codex", prev, res, Waits{})
+			if err != nil || next == nil || next.To != "codex" || !next.Until.Equal(res.LimitResets) {
+				t.Fatalf("next=%+v why=%q err=%v, want a wait for codex's reset", next, why, err)
+			}
+			if err := next.Wait(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(*slept) != 1 || next.Plan.Backend != "codex" || next.Plan.RetrievalVersion != "kv-7" {
+				t.Fatalf("slept=%v plan=%q, want one wait followed by codex", *slept, next.Plan.Backend)
 			}
 		})
 	}

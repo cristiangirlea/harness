@@ -338,8 +338,8 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 
 	// Skip exhausted backends even without a reset time.
 	spent := followup.Spent{}
-	var outOfPlans string // why an attempt was skipped: claude and codex both limited
-	var carry *Attempt    // the limited attempt the next one carries on
+	var outOfPlans string
+	var carry *Attempt // the limited attempt the next one carries on
 	var backoff time.Duration
 	backoffs := 0
 	var backoffOn agent.Backend // a backoff retries the same backend and account, past routing
@@ -397,16 +397,11 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				text := "skipping an attempt on " + name + ": " + why
 				s.decide(flow.StatusSkipped, text)
 				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
-				continue
-			}
-			if pick != name && retrievalOn(opts) {
-				bound := name
-				if task.RetrievalState != nil && task.RetrievalState.Scope.Backend != "" {
-					bound = task.RetrievalState.Scope.Backend
+				if keep != "" {
+					s.tr.Error = why
+					return taskEnd{StatusFail, text}
 				}
-				s.tr.Error = pinnedSwitch(name, pick, bound)
-				s.decide(flow.StatusSkipped, s.tr.Error)
-				return taskEnd{StatusFail, "limited: " + s.tr.Error}
+				continue
 			}
 			if pick != name {
 				plan.switchedFrom, name = name, pick
@@ -613,25 +608,29 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			}
 			// A usage-limit carry-on preserves work without consuming a retry.
 			other, ok, why := "", false, ""
+			pinned := retrievalOn(opts)
 			if !opts.NoSwitch {
 				other = followup.Partner(att.Backend, time.Now(), spent)
+			}
+			if pinned && other != att.Backend {
+				other = ""
 			}
 			if other != "" {
 				ok, why = followup.Ready(other, time.Now(), spent)
 			}
+			reason := att.Backend + " reached its usage limit"
+			if pinned {
+				reason += "; staying on " + att.Backend + " to keep its retrieval pin"
+			}
 			switch {
-			case ok && other != att.Backend && retrievalOn(opts):
-				s.tr.Error = pinnedSwitch(att.Backend, other, att.Backend)
-				return taskEnd{StatusFail, "limited: " + s.tr.Error}
 			case ok:
 				backends = slices.Insert(backends, i+1, other)
 				carry = &att
 			case opts.WaitLimit > 0 && !s.spec.SingleAttempt:
-				reason := att.Backend + " reached its usage limit"
 				if why != "" {
 					reason += "; " + why
 				}
-				scope := followup.WaitScope{Backend: att.Backend, Account: att.Result.Account, Pinned: opts.NoSwitch, Partner: !opts.NoSwitch && !retrievalOn(opts)}
+				scope := followup.WaitScope{Backend: att.Backend, Account: att.Result.Account, Pinned: opts.NoSwitch, Partner: !opts.NoSwitch && !pinned}
 				r, err := s.waitForReset(scope, reason, spent, budget)
 				switch {
 				case err == nil:
@@ -641,9 +640,16 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 					return taskEnd{StatusCanceled, "canceled"}
 				default:
 					text := "not carried on: " + reason + "; " + notWaiting(err)
+					if pinned {
+						s.tr.Error = text
+						return taskEnd{StatusFail, text}
+					}
 					s.decide(flow.StatusOK, text)
 					s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
 				}
+			case pinned:
+				s.tr.Error = reason
+				return taskEnd{StatusFail, "limited: " + reason}
 			case other != "":
 				text := "not carried on: " + why
 				s.decide(flow.StatusOK, text)
@@ -874,11 +880,6 @@ func runBestOfK(ctx context.Context, spec *Spec, batchID string, kept *keptSlots
 	}
 	_ = progress(tr)
 	return tr
-}
-
-// Retrieval pins cannot follow a usage-limit switch to another backend.
-func pinnedSwitch(from, to, bound string) string {
-	return fmt.Sprintf("%s reached its usage limit; switch to %s skipped: the retrieval pin is bound to %s", from, to, bound)
 }
 
 type attemptOutcome struct {
