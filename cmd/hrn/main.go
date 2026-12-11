@@ -48,6 +48,10 @@ Usage:
   hrn run [flags] [--account NAME] <prompt...>     run a task (prompt from args, or stdin when omitted or "-")
   hrn feed -b BACKEND --task TEXT [flags]
                                  process JSONL items as parallel read-only runs
+  hrn a2a                         answer one authenticated Agent2Agent fixture request on stdin
+  hrn a2a serve RUN_ID            serve one run's status on IPv4 loopback
+  hrn a2a ask [SSH_ALIAS]         send stdin for one text review, locally or over SSH
+  hrn a2a review-peer             handle one review session on stdin and stdout
   hrn exec --protocol v1          run one recorded task over the supervisor JSONL protocol
   hrn backends                    show enabled backends, default, availability and limits
   hrn backends set --only NAMES [--default NAME] [--local-api URL] [--billing plan|metered] [--max-cost USD] [--provider NAME=TARGET] [--account BACKEND=NAME:PATH]... [--account-reserve N]
@@ -228,6 +232,18 @@ func main() {
 		code, err = cmdRun(os.Args[2:])
 	case "feed":
 		code, err = cmdFeed(os.Args[2:])
+	case "a2a":
+		if len(os.Args) == 3 && os.Args[2] == "review-peer" {
+			err = reviewPeer(context.Background(), os.Getenv("HRN_A2A_TOKEN"), os.Stdin, os.Stdout, claudeTextReview)
+		} else if len(os.Args) >= 3 && os.Args[2] == "ask" {
+			err = askReview(os.Args[3:], os.Stdin, os.Stdout, os.Stderr, reviewCommand)
+		} else if len(os.Args) == 4 && os.Args[2] == "serve" {
+			err = serveA2AStatus(os.Getenv("HRN_A2A_TOKEN"), os.Args[3], os.Stdout)
+		} else if len(os.Args) != 2 {
+			err = errors.New("usage: hrn a2a [serve RUN_ID | ask [SSH_ALIAS] | review-peer]")
+		} else {
+			err = a2aLocal(os.Getenv("HRN_A2A_TOKEN"), os.Stdin, os.Stdout)
+		}
 	case "exec":
 		code, err = cmdExec(os.Args[2:])
 	case "backends":

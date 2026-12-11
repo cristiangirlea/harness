@@ -11,6 +11,10 @@ For the shapes and compatibility rules of `--json` output, see [Versioned JSON o
 | `hrn run [flags] [--purpose CATEGORY] [--account NAME] <prompt>` | Run a task. Prompt from args, or stdin when omitted / `-`; optionally declare its purpose (see [Declared purpose](#declared-purpose)). |
 | `hrn feed -b BACKEND --task TEXT [flags]` | Process JSONL text items as parallel read-only runs (see [Text feeds](feed.md)). |
 | `hrn exec --protocol v1 [--worker]` | Run one recorded task over the supervisor JSONL protocol; `--worker` applies the [worker restrictions](worker-protocol.md). |
+| `hrn a2a` | Answer one authenticated Agent2Agent fixture request on stdin with an Agent Card or the demo task (see [Agent2Agent](#agent2agent-hrn-a2a)). |
+| `hrn a2a serve RUN_ID` | Serve one run's state over Agent2Agent HTTP+JSON on IPv4 loopback, behind a bearer token (see [One run's status over loopback](#one-runs-status-over-loopback)). |
+| `hrn a2a ask [SSH_ALIAS]` | Send stdin for one read-only text review by Claude, through a local child or over SSH, and print the review (see [A text review](#a-text-review-locally-or-over-ssh)). |
+| `hrn a2a review-peer` | Handle one review session as HTTP/1.1 on stdin and stdout; `hrn a2a ask` starts it. |
 | `hrn backends` | Show enabled/disabled, default, availability, remembered limits and, under claude and codex when known, the plan's quota left per window (see [Backend preferences](backends.md#choosing-which-backends-hrn-may-use)). |
 | `hrn backends set --only NAMES [--default NAME] [--local-api URL] [--billing plan\|metered] [--max-cost USD] [--provider NAME=TARGET] [--account BACKEND=NAME:PATH]... [--account-reserve N]` | Replace the preference with comma-separated registered backend names in preference order. Omit `--only` when the organisation locks the enabled list. The optional default must be in the effective enabled list. `--local-api` opts a loopback or private-network api endpoint in as the last carry-on partner at usage limits and needs `api` in the effective enabled list ([backends](backends.md#a-local-model-as-the-last-partner)). `--billing` defaults to `plan`. `--max-cost` requires `--billing metered` and caps estimated cost per metered api run ([billing policy](backends.md#billing-policy)). `--provider` declares a [claude provider](backends.md#provider-for-the-claude-cli), for example `claude=bedrock`. Omitting it clears the declaration. |
 | `hrn backends reset` | Restore unrestricted backend selection, clearing `--local-api`, the billing policy, the ceiling, the provider declaration, named accounts and the account reserve, while keeping the work map keys and plugin settings. |
@@ -569,3 +573,93 @@ experience only if the pull request merges after the answer. GitHub exercises ne
 `gh`; recall reads the committed `PLAN.md` from repositories in run and batch records.
 Material and reveals are masked before storage. Practice remains available when the
 game is disabled.
+
+### Agent2Agent (hrn a2a)
+
+`hrn a2a` offers a small, local subset of the
+[Agent2Agent 1.0 specification](https://a2a-protocol.org/v1.0.0/specification/): a
+fixture for clients, one run's status over loopback HTTP and one text review. It
+cannot submit, list, stream or cancel tasks, and it claims no full protocol
+conformance.
+
+Every form reads its key from `HRN_A2A_TOKEN`, which must be a private random value
+of at least 32 characters. Keep it out of command lines, shell history and agent
+prompts; the review child that runs Claude gets it cleared.
+
+#### The local fixture
+
+`hrn a2a` reads one JSON envelope of at most 4096 bytes from stdin, ending at EOF,
+and writes an Agent Card or a Task as JSON. Errors go to stderr with a nonzero exit.
+
+```powershell
+$env:HRN_A2A_TOKEN = [Guid]::NewGuid().ToString('N')
+@{token=$env:HRN_A2A_TOKEN; operation='Card'} | ConvertTo-Json -Compress | hrn a2a
+@{token=$env:HRN_A2A_TOKEN; operation='GetTask'; id='demo'} | ConvertTo-Json -Compress | hrn a2a
+Remove-Item Env:HRN_A2A_TOKEN
+```
+
+The envelope carries the token; `operation` is `Card` or `GetTask`, and the only task
+is the fixed completed `demo`. The fixture never reads run records, starts a backend
+or opens a listener.
+
+#### One run's status over loopback
+
+`hrn a2a serve RUN_ID` needs `HRN_HOME` set to the run store and `RUN_ID` naming one
+existing run that the local viewer may read. It listens on 127.0.0.1 only, on a port
+the system picks, and prints its base URL as the first line on stdout. Ctrl+C stops
+it. The HTTP is plain, for this machine only.
+
+- `GET /.well-known/agent-card.json` returns the Agent Card without a token.
+- `GET /tasks/RUN_ID` with `Authorization: Bearer TOKEN` returns the run's ID, context
+  ID and state: a run without a result is working; `ok` maps to completed, `canceled`
+  to canceled, `refused` to rejected and every other known result status to failed.
+- A request whose `Host` is not the printed address answers 403 and any method but
+  GET 405. Without the token every other path answers 401, with it 404, so a caller
+  without the token cannot learn which runs exist.
+
+Ownership is checked at startup and again on every read, and a missing record and one
+the viewer may not read answer alike. History, logs and output are never returned.
+
+`cmd/hrn/testdata/a2a_sdk_smoke.py` checks discovery and authenticated GetTask with an
+independent client, the A2A Python SDK, against a temporary run store. It is a manual
+check that downloads the SDK, so CI does not run it:
+
+```powershell
+go build -o ./hrn.exe ./cmd/hrn
+uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py ./hrn.exe
+```
+
+#### A text review, locally or over SSH
+
+`hrn a2a ask [SSH_ALIAS]` sends the UTF-8 text on stdin, at most 64 KiB, for one
+review by Claude and prints the review. Without an alias it starts `hrn a2a review-peer` as a
+child process, which inherits `HRN_A2A_TOKEN`. With an alias it runs that fixed
+command on the alias's host over `ssh -T -x` with batch mode, strict host key
+checking, no forwarding and no local command; `ssh` itself gets the token cleared, as
+it travels only in the request's `Authorization` header. That host needs the same
+`HRN_A2A_TOKEN` in its non-interactive environment and an `hrn` with this command on
+its `PATH`. The peer's stderr, and the `ssh` errors, show on the caller's stderr. The
+alias is a `Host` entry from your SSH configuration: a letter or digit first, then
+letters, digits, `.`, `_` or `-`. The printed review has control characters replaced,
+so it cannot drive the terminal.
+
+```powershell
+Get-Content -Raw ./draft.txt | hrn a2a ask
+Get-Content -Raw ./draft.txt | hrn a2a ask build-host
+```
+
+`hrn a2a review-peer` answers HTTP/1.1 on stdin and stdout; the Agent Card's origin,
+`http://hrn.invalid`, names the pipe, so no TCP listener is opened. A session takes
+one bounded message and keeps one task: SendMessage returns the finished task,
+GetTask reads its review, and an identical retry reuses the result while a different
+message is refused. Closing the pipe discards the task.
+
+The review runs on the peer's native Claude plan login: the peer's backend
+preferences, the organisation's and the user's together, must enable Claude, declare
+no provider for it and name no accounts. It runs in a fresh temporary folder,
+read-only, with no tools and no skills, for one turn and at most two minutes, and it
+spends that plan's allowance. Only the text from stdin is sent; a failed review
+reports a failed task without the backend's error, and a refusal by the preferences
+is written to the peer's stderr. Claude Code still loads the peer user's own
+configuration (user-level instructions and settings) and keeps the session's
+transcript there, the reviewed text included, as it does for any run.
