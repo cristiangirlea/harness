@@ -553,6 +553,60 @@ func TestHTTPKeepsSessionsWithRunningCalls(t *testing.T) {
 	}
 }
 
+func TestHTTPANewSessionSweepsExpiredIdleOnes(t *testing.T) {
+	setFor(t, &httpSessionIdle, 50*time.Millisecond)
+	p := newHTTPPeer(t, echoServer())
+	id := p.initialize(`{}`)
+	time.Sleep(150 * time.Millisecond)
+	p.initialize(`{}`)
+	p.h.mu.Lock()
+	_, kept := p.h.sessions[id]
+	p.h.mu.Unlock()
+	if kept {
+		t.Fatal("an expired session with no call survived another client's initialize")
+	}
+}
+
+func TestHTTPCapEvictsTheOldestBusySessionWhenAllAreBusy(t *testing.T) {
+	setFor(t, &httpSessionIdle, time.Minute)
+	setFor(t, &maxHTTPSessions, 2)
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	srv := NewServer(Implementation{Name: "slow", Version: "1"}, "")
+	srv.AddTool(Tool{Name: "hold", Handler: func(ctx context.Context, _ Call) (CallResult, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return CallResult{Content: []Content{TextContent("done")}}, nil
+		case <-ctx.Done():
+			return CallResult{}, ctx.Err()
+		}
+	}})
+	p := newHTTPPeer(t, srv)
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold"}}`
+	older, newer := p.initialize(`{}`), p.initialize(`{}`)
+	respOlder := p.post(older, call)
+	defer respOlder.Body.Close()
+	<-started
+	respNewer := p.post(newer, call)
+	defer respNewer.Body.Close()
+	<-started
+	p.h.mu.Lock()
+	sess := p.h.sessions[older]
+	sess.mu.Lock()
+	sess.used = time.Now().Add(-30 * time.Second)
+	sess.mu.Unlock()
+	p.h.mu.Unlock()
+
+	p.initialize(`{}`)
+	if body, _ := io.ReadAll(respOlder.Body); strings.Contains(string(body), "done") {
+		t.Fatalf("the evicted session's call finished: %s", body)
+	}
+	close(release)
+	if msgs := readEvents(t, respNewer); len(msgs) != 1 || !strings.Contains(string(msgs[0].Result), "done") {
+		t.Fatalf("the newer busy session's call did not complete: %+v", msgs)
+	}
+}
+
 func TestHTTPEndingASessionStopsItsCalls(t *testing.T) {
 	for name, end := range map[string]func(t *testing.T, p *httpPeer, id string){
 		"delete": func(t *testing.T, p *httpPeer, id string) {
