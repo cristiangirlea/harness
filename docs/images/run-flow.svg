@@ -64,7 +64,6 @@
   <text class="lbl" x="490" y="686" text-anchor="start">failed: retry or best-of-k</text>
   <path class="ln" d="M440 750 V798" marker-end="url(#a)"/>
   <path class="ln" d="M190 630 H150 V830 H318" marker-end="url(#a)"/>
-  <text class="lbl" x="158" y="776" text-anchor="start">a single run</text>
   <path class="box" d="M320 810 A120 10 0 0 1 560 810 V850 A120 10 0 0 1 320 850 Z"/>
   <path class="rim" d="M320 810 A120 10 0 0 0 560 810"/>
   <text class="t" x="440" y="840">Run record on your disk</text>
