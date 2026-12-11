@@ -48,10 +48,10 @@ Usage:
   hrn run [flags] [--account NAME] <prompt...>     run a task (prompt from args, or stdin when omitted or "-")
   hrn feed -b BACKEND --task TEXT [flags]
                                  process JSONL items as parallel read-only runs
-  hrn a2a ask [SSH_ALIAS]          send stdin for one text review locally or over SSH
-  hrn a2a review-peer              handle one review session on stdin/stdout
-  hrn a2a serve RUN_ID            serve status for one run on IPv4 loopback
-  hrn a2a                         read an authenticated local fixture request from stdin
+  hrn a2a                         answer one authenticated Agent2Agent fixture request on stdin
+  hrn a2a serve RUN_ID            serve one run's status on IPv4 loopback
+  hrn a2a ask [SSH_ALIAS]         send stdin for one text review, locally or over SSH
+  hrn a2a review-peer             handle one review session on stdin and stdout
   hrn exec --protocol v1          run one recorded task over the supervisor JSONL protocol
   hrn backends                    show enabled backends, default, availability and limits
   hrn backends set --only NAMES [--default NAME] [--local-api URL] [--billing plan|metered] [--max-cost USD] [--provider NAME=TARGET] [--account BACKEND=NAME:PATH]... [--account-reserve N]
@@ -240,7 +240,7 @@ func main() {
 		} else if len(os.Args) == 4 && os.Args[2] == "serve" {
 			err = serveA2AStatus(os.Getenv("HRN_A2A_TOKEN"), os.Args[3], os.Stdout)
 		} else if len(os.Args) != 2 {
-			err = fmt.Errorf("usage: hrn a2a [serve RUN_ID]")
+			err = errors.New("usage: hrn a2a [serve RUN_ID | ask [SSH_ALIAS] | review-peer]")
 		} else {
 			err = a2aLocal(os.Getenv("HRN_A2A_TOKEN"), os.Stdin, os.Stdout)
 		}

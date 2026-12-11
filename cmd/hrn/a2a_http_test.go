@@ -88,3 +88,53 @@ func TestA2AOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestA2AHostAndStates(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	const id, addr = "states", "127.0.0.1:12345"
+	key := strings.Repeat("s", 32)
+	dir := filepath.Join(home, "runs", id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "task.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler := a2aStatusHandler(addr, key, owner.LocalViewer(), id)
+	read := func(host string) (int, string) {
+		r := httptest.NewRequest("GET", "http://"+host+"/tasks/"+id, nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	for _, host := range []string{"localhost:12345", "attacker.example:12345", "127.0.0.1:1"} {
+		if code, _ := read(host); code != 403 {
+			t.Fatalf("host %s: %d", host, code)
+		}
+	}
+	for _, c := range []struct{ status, state string }{
+		{"ok", "TASK_STATE_COMPLETED"}, {"canceled", "TASK_STATE_CANCELED"}, {"refused", "TASK_STATE_REJECTED"},
+		{"error", "TASK_STATE_FAILED"}, {"budget", "TASK_STATE_FAILED"}, {"limited", "TASK_STATE_FAILED"},
+		{"max_turns", "TASK_STATE_FAILED"}, {"timeout", "TASK_STATE_FAILED"}, {"unheard-of", ""},
+	} {
+		data := `{"result":{"status":"` + c.status + `","final":"PRIVATE_OUTPUT"}}`
+		if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		code, body := read(addr)
+		if strings.Contains(body, "PRIVATE_OUTPUT") {
+			t.Fatalf("%s: output disclosed", c.status)
+		}
+		if c.state == "" {
+			if code != 500 {
+				t.Fatalf("%s: %d", c.status, code)
+			}
+			continue
+		}
+		if code != 200 || !strings.Contains(body, `"state":"`+c.state+`"`) {
+			t.Fatalf("%s: %d %s", c.status, code, body)
+		}
+	}
+}

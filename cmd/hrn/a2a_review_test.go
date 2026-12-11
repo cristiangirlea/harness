@@ -62,3 +62,28 @@ func TestA2AReviewIsolation(t *testing.T) {
 		t.Fatal("replay or conflict invoked backend")
 	}
 }
+
+func TestA2AReviewPeerBounds(t *testing.T) {
+	key := strings.Repeat("b", 32)
+	never := func(context.Context, string) (string, error) {
+		t.Error("backend called")
+		return "", nil
+	}
+	if err := reviewPeer(t.Context(), "short", strings.NewReader(""), io.Discard, never); err == nil {
+		t.Fatal("short key accepted")
+	}
+	large := "POST /message:send HTTP/1.1\r\nHost: hrn.invalid\r\nContent-Length: 70000\r\n\r\n"
+	chunked := "POST /message:send HTTP/1.1\r\nHost: hrn.invalid\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+	pipelined := "GET /tasks/x HTTP/1.1\r\nHost: hrn.invalid\r\n\r\nGET /tasks/y HTTP/1.1\r\nHost: hrn.invalid\r\n\r\n"
+	headers := "GET /tasks/x HTTP/1.1\r\nHost: hrn.invalid\r\nX-Fill: " + strings.Repeat("a", 2*reviewLimit) + "\r\n\r\n"
+	for name, in := range map[string]string{"large": large, "chunked": chunked, "pipelined": pipelined, "headers": headers, "garbage": "not http\r\n\r\n"} {
+		if err := reviewPeer(t.Context(), key, strings.NewReader(in), io.Discard, never); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	var out bytes.Buffer
+	foreign := "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: attacker.example\r\n\r\n"
+	if err := reviewPeer(t.Context(), key, strings.NewReader(foreign), &out, never); err != nil || !strings.HasPrefix(out.String(), "HTTP/1.1 403") {
+		t.Fatalf("foreign host: %v %q", err, out.String())
+	}
+}
