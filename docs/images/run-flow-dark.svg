@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 1000" width="880" height="1000" role="img" aria-labelledby="title desc">
+  <!-- The README's run diagram. run-flow.svg and run-flow-dark.svg differ only in the colours under style: change both. -->
+  <title id="title">How a run works</title>
+  <desc id="desc">You or another agent start a task. hrn picks a backend: its own API loop or an agent CLI. The agent works in your folder or, in a batch, in its own slot or worktree, after an optional plan stage. Commands are guarded, and with the command gate they go through adanext-exec. A usage limit hands the run to a partner backend. Gates in a batch or eval check the result and can retry. Everything goes to a run record, which feeds hrn watch and show, batch diff and merge, eval and eval diff, and project knowledge.</desc>
+  <style>
+    .bg { fill: #0d1117; }
+    .box { fill: #1d1f3a; stroke: #8b7fd6; stroke-width: 1.5; }
+    .opt { fill: #14162a; stroke-dasharray: 6 4; }
+    .rim { fill: none; stroke: #8b7fd6; stroke-width: 1.5; }
+    .t { fill: #e6edf3; font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; }
+    .b { font-weight: 600; }
+    .lbl { fill: #9198a1; font: italic 13px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .ln { fill: none; stroke: #8b949e; stroke-width: 1.5; }
+    .dash { stroke-dasharray: 5 4; }
+    .head { fill: #8b949e; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="880" height="1000" rx="8"/>
+  <rect class="box" x="110" y="20" width="300" height="40" rx="6"/>
+  <text class="t" x="260.0" y="45.0">You: hrn run, hrn batch, hrn eval</text>
+  <rect class="box" x="450" y="20" width="330" height="40" rx="6"/>
+  <text class="t" x="615.0" y="45.0">Another agent, through hrn's MCP tools</text>
+  <path class="ln" d="M260 60 V80 H430 V98" marker-end="url(#a)"/>
+  <path class="ln" d="M615 60 V80 H450 V98" marker-end="url(#a)"/>
+  <rect class="box" x="380" y="100" width="120" height="40" rx="6"/>
+  <text class="t" x="440.0" y="125.0">hrn</text>
+  <path class="ln" d="M440 140 V168" marker-end="url(#a)"/>
+  <polygon class="box" points="440,170 540,210 440,250 340,210"/>
+  <text class="t" x="440" y="215">Pick a backend</text>
+  <path class="ln" d="M440 250 V268"/>
+  <path class="ln" d="M440 268 H250 V288" marker-end="url(#a)"/>
+  <path class="ln" d="M440 268 H590 V288" marker-end="url(#a)"/>
+  <rect class="box" x="165" y="290" width="170" height="40" rx="6"/>
+  <text class="t" x="250.0" y="315.0">hrn's API loop</text>
+  <rect class="box" x="420" y="290" width="340" height="40" rx="6"/>
+  <text class="t" x="590.0" y="315.0">Claude Code, Codex, Gemini, opencode, agy</text>
+  <path class="ln" d="M250 330 V350 H400 V368" marker-end="url(#a)"/>
+  <path class="ln" d="M590 330 V350 H480 V368" marker-end="url(#a)"/>
+  <rect class="box" x="220" y="370" width="440" height="56" rx="6"/>
+  <text class="t" x="440.0" y="394.0">Where it works: hrn run in your folder,</text>
+  <text class="t" x="440.0" y="412.0">a batch task in its own slot or worktree and branch</text>
+  <path class="ln dash" d="M260 426 V468" marker-end="url(#a)"/>
+  <text class="lbl" x="252" y="452" text-anchor="end">batch with a plan</text>
+  <rect class="box opt" x="70" y="470" width="260" height="56" rx="6"/>
+  <text class="t b" x="200.0" y="494.0">Plan stage</text>
+  <text class="t" x="200.0" y="512.0">requirements and tests first</text>
+  <path class="ln dash" d="M260 526 V578" marker-end="url(#a)"/>
+  <path class="ln" d="M440 426 V578" marker-end="url(#a)"/>
+  <rect class="box" x="190" y="580" width="500" height="72" rx="6"/>
+  <text class="t b" x="440.0" y="603.0">The agent works</text>
+  <text class="t" x="440.0" y="621.0">guarded environment, permission mode;</text>
+  <text class="t" x="440.0" y="639.0">with the command gate, shell commands go through adanext-exec</text>
+  <path class="ln dash" d="M690 600 H840 V210 H542" marker-end="url(#a)"/>
+  <text class="lbl" x="830" y="466" text-anchor="end">usage limit reached:</text>
+  <text class="lbl" x="830" y="484" text-anchor="end">a partner carries on</text>
+  <path class="ln" d="M400 652 V708" marker-end="url(#a)"/>
+  <rect class="box" x="240" y="710" width="400" height="40" rx="6"/>
+  <text class="t" x="440.0" y="735.0">Gates in a batch or eval: your build and tests</text>
+  <path class="ln dash" d="M480 710 V654" marker-end="url(#a)"/>
+  <text class="lbl" x="490" y="686" text-anchor="start">failed: retry or best-of-k</text>
+  <path class="ln" d="M440 750 V798" marker-end="url(#a)"/>
+  <path class="ln" d="M190 630 H150 V830 H318" marker-end="url(#a)"/>
+  <text class="lbl" x="158" y="776" text-anchor="start">a single run</text>
+  <path class="box" d="M320 810 A120 10 0 0 1 560 810 V850 A120 10 0 0 1 320 850 Z"/>
+  <path class="rim" d="M320 810 A120 10 0 0 0 560 810"/>
+  <text class="t" x="440" y="840">Run record on your disk</text>
+  <path class="ln" d="M440 860 V890"/>
+  <path class="ln" d="M120 890 H759"/>
+  <path class="ln" d="M120 890 V918" marker-end="url(#a)"/>
+  <rect class="box" x="20" y="920" width="200" height="56" rx="6"/>
+  <text class="t b" x="120.0" y="944.0">hrn watch, hrn show</text>
+  <text class="t" x="120.0" y="962.0">follow and replay runs</text>
+  <path class="ln" d="M333 890 V918" marker-end="url(#a)"/>
+  <rect class="box" x="233" y="920" width="200" height="56" rx="6"/>
+  <text class="t b" x="333.0" y="944.0">hrn batch diff, merge</text>
+  <text class="t" x="333.0" y="962.0">land what passed</text>
+  <path class="ln" d="M546 890 V918" marker-end="url(#a)"/>
+  <rect class="box" x="446" y="920" width="200" height="56" rx="6"/>
+  <text class="t b" x="546.0" y="944.0">hrn eval, eval diff</text>
+  <text class="t" x="546.0" y="962.0">compare backends</text>
+  <path class="ln" d="M759 890 V918" marker-end="url(#a)"/>
+  <rect class="box" x="659" y="920" width="200" height="56" rx="6"/>
+  <text class="t b" x="759.0" y="944.0">hrn knowledge</text>
+  <text class="t" x="759.0" y="962.0">propose and admit lessons</text>
+</svg>
