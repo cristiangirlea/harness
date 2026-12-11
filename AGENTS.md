@@ -109,6 +109,8 @@ non-zero exit and an error object; be safe to re-run; call other scripts, never 
 - `scripts/comment-check.sh`: Check Go comments against the repository rule and baseline.
 - `scripts/comment-check/main.go`: Check Go comments against the repository rule and baseline.
 - `scripts/comment-check/main_test.go`: Check comment rules, baseline comparison and pruning in fixtures.
+- `scripts/docs-only.sh`: Say whether a NUL-separated list of changed paths is documentation only, so CI can skip the build.
+- `scripts/docs-only_test.sh`: Check which changed-file lists CI treats as documentation only.
 - `scripts/fix-test-check.sh`: Require a changed test for closing fixes that change Go code.
 - `scripts/fix-test-check/main.go`: Require a changed test for closing fixes that change Go code.
 - `scripts/fix-test-check/main_test.go`: Check closing fixes, test patches, exemptions and input errors.
