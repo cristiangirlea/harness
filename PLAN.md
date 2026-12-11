@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-11: #1030, a relative `dir` in `hrn mcp`'s `run` (PR #1031). `run` and `batch` share
+  one rule: a relative `dir` is under `--dir`, never the folder a shared server process happened to
+  start in. On Windows `\repo` takes the `--dir` drive and `C:repo` is refused, since both would
+  otherwise read process state. The project-profile server passes its validated absolute `--dir`,
+  so a relative profile `workspace` is not resolved a second time.
 - 2026-12-10: #1023, `hrn mcp --http` (PR #1025). One loopback server for every session, so a
   machine with many sessions open runs one hrn instead of one each. It speaks the 2025-06-18
   Streamable HTTP revision: clients that first try the stateless 2026-07-28 one get a 400 and fall

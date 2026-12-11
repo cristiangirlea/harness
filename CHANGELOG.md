@@ -21,6 +21,10 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 
 ### Changed
 
+- `hrn mcp`'s `run` tool takes a relative `dir` under the server's `--dir`, as `batch` does,
+  instead of under the folder the server process was started in. On Windows, in both tools, a
+  rooted `dir` without a drive (`\repo`) goes on the `--dir` drive and a drive-relative one
+  (`C:repo`) is refused.
 - Runs, batch attempts, retries and continuations move to the partner backend when their plan has
   under 10% of a usage window left, instead of 5%. A run with a named backend (`-b`, or the MCP
   `backend` field) moves too and drops its named model; `--no-switch`, backends with named
