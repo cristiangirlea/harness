@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/prefs/prefstest"
@@ -182,29 +183,50 @@ func TestA2AReviewEscapedTextAtTheLimit(t *testing.T) {
 	}
 }
 
+// hostilePeer answers the first request with head, then writes fill until the pipe closes.
+func hostilePeer(head, fill string) (*io.PipeReader, *io.PipeWriter) {
+	clientIn, peerOut := io.Pipe()
+	peerIn, clientOut := io.Pipe()
+	go func() {
+		reader := bufio.NewReader(peerIn)
+		if req, err := http.ReadRequest(reader); err == nil {
+			io.Copy(io.Discard, req.Body)
+			_, err = io.WriteString(peerOut, head)
+			for err == nil && fill != "" {
+				_, err = io.WriteString(peerOut, fill)
+			}
+		}
+		peerOut.Close()
+		io.Copy(io.Discard, reader)
+	}()
+	return clientIn, clientOut
+}
+
 func TestA2AReviewHostilePeer(t *testing.T) {
 	key := strings.Repeat("h", 32)
-	for name, response := range map[string]string{
-		"task id": "HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n" + `{"task":{"id":"../x","contextId":"c"}}`,
-		"header":  "HTTP/1.1 200 OK\r\nX-Fill: " + strings.Repeat("a", reviewFrame) + "\r\n\r\n",
-		"body":    "HTTP/1.1 200 OK\r\nContent-Length: " + strconv.Itoa(reviewWire+10) + "\r\n\r\n" + strings.Repeat(" ", reviewWire+10),
+	endless := strings.Repeat("a", 4096)
+	for name, c := range map[string]struct{ head, fill string }{
+		"task id":        {"HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n" + `{"task":{"id":"../x","contextId":"c"}}`, ""},
+		"endless header": {"HTTP/1.1 200 OK\r\nX-Fill: ", endless},
+		"endless drain":  {"HTTP/1.1 404 Not Found\r\nContent-Length: 1000000000000\r\n\r\n", endless},
+		"large body":     {"HTTP/1.1 200 OK\r\nContent-Length: " + strconv.Itoa(reviewWire+10) + "\r\n\r\n" + strings.Repeat(" ", reviewWire+10), ""},
 	} {
-		clientIn, peerOut := io.Pipe()
-		peerIn, clientOut := io.Pipe()
+		in, out := hostilePeer(c.head, c.fill)
+		done := make(chan error, 1)
 		go func() {
-			reader := bufio.NewReader(peerIn)
-			if req, err := http.ReadRequest(reader); err == nil {
-				io.Copy(io.Discard, req.Body)
-				io.WriteString(peerOut, response)
-			}
-			peerOut.Close()
-			io.Copy(io.Discard, reader)
+			_, err := readReview(t.Context(), key, "text", in, out)
+			done <- err
 		}()
-		if _, err := readReview(t.Context(), key, "text", clientIn, clientOut); err == nil {
-			t.Errorf("%s accepted", name)
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s accepted", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: the client kept reading", name)
 		}
-		clientOut.Close()
-		clientIn.Close()
+		out.Close()
+		in.Close()
 	}
 }
 
@@ -223,16 +245,15 @@ func TestA2AReviewPolicy(t *testing.T) {
 	}
 	accountJSON, _ := json.Marshal(map[string]any{"accounts": map[string]any{"claude": []map[string]string{{"name": "a", "home": accounts}}}})
 	for _, c := range []struct {
-		name, org, user string
-		ok              bool
+		name, org, user, want string
 	}{
-		{"open", "", "", true},
-		{"user enables claude", "", `{"enabled":["claude"]}`, true},
-		{"org disables claude", `{"enabled":["codex"]}`, "", false},
-		{"user disables claude", "", `{"enabled":["codex"]}`, false},
-		{"org provider", `{"providers":{"claude":{"target":"bedrock"}}}`, "", false},
-		{"named accounts", "", string(accountJSON), false},
-		{"malformed org", `{`, "", false},
+		{"open", "", "", ""},
+		{"user enables claude", "", `{"enabled":["claude"]}`, ""},
+		{"org disables claude", `{"enabled":["codex"]}`, "", "disabled"},
+		{"user disables claude", "", `{"enabled":["codex"]}`, "disabled"},
+		{"org provider", `{"billing":"metered","providers":{"claude":{"target":"bedrock"}}}`, "", "native Claude plan"},
+		{"named accounts", "", string(accountJSON), "native Claude plan"},
+		{"malformed org", `{`, "", "backends.json"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home := prefstest.TempDir(t)
@@ -244,8 +265,16 @@ func TestA2AReviewPolicy(t *testing.T) {
 			if c.user != "" {
 				prefstest.Write(t, filepath.Join(home, "backends.json"), c.user)
 			}
-			if err := reviewPolicy(io.Discard); (err == nil) != c.ok {
-				t.Fatalf("error %v, want ok=%v", err, c.ok)
+			var stderr bytes.Buffer
+			err := reviewPolicy(&stderr)
+			if c.want == "" {
+				if err != nil || stderr.Len() != 0 {
+					t.Fatalf("refused: %v, stderr %q", err, stderr.String())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(stderr.String(), "hrn a2a review-peer: "+err.Error()) {
+				t.Fatalf("error %v, stderr %q, want %q", err, stderr.String(), c.want)
 			}
 		})
 	}
@@ -267,6 +296,7 @@ func TestA2AAskRefusesBeforeStarting(t *testing.T) {
 		{"short token", "short", "text", nil},
 		{"empty input", key, " \n", nil},
 		{"large input", key, strings.Repeat("x", reviewLimit+1), nil},
+		{"not utf-8", key, "caf\xe9", nil},
 	} {
 		t.Setenv("HRN_A2A_TOKEN", c.token)
 		if err := askReview(c.args, strings.NewReader(c.input), io.Discard, io.Discard, never); err == nil {

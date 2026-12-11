@@ -631,8 +631,8 @@ uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py
 
 #### A text review, locally or over SSH
 
-`hrn a2a ask [SSH_ALIAS]` sends the text on stdin, at most 64 KiB, for one review by
-Claude and prints the review. Without an alias it starts `hrn a2a review-peer` as a
+`hrn a2a ask [SSH_ALIAS]` sends the UTF-8 text on stdin, at most 64 KiB, for one
+review by Claude and prints the review. Without an alias it starts `hrn a2a review-peer` as a
 child process, which inherits `HRN_A2A_TOKEN`. With an alias it runs that fixed
 command on the alias's host over `ssh -T -x` with batch mode, strict host key
 checking, no forwarding and no local command; `ssh` itself gets the token cleared, as
@@ -660,6 +660,6 @@ no provider for it and name no accounts. It runs in a fresh temporary folder,
 read-only, with no tools and no skills, for one turn and at most two minutes, and it
 spends that plan's allowance. Only the text from stdin is sent; a failed review
 reports a failed task without the backend's error, and a refusal by the preferences
-is written to the peer's stderr. Claude Code still loads the peer user's own configuration (user-level
-instructions and settings) and keeps the session's transcript there, the reviewed
-text included, as it does for any run.
+is written to the peer's stderr. Claude Code still loads the peer user's own
+configuration (user-level instructions and settings) and keeps the session's
+transcript there, the reviewed text included, as it does for any run.

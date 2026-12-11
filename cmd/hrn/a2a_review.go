@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cristiangirlea/harness/internal/agent"
 )
@@ -58,9 +59,17 @@ type reviewResult struct {
 }
 type reviewer func(context.Context, string) (string, error)
 
-// reviewPolicy refuses the review unless the merged organisation and user preferences allow
-// Claude on its native plan login.
+// reviewPolicy refuses the review, saying why on stderr, unless the merged organisation and
+// user preferences allow Claude on its native plan login.
 func reviewPolicy(stderr io.Writer) error {
+	err := checkReviewPolicy(stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "hrn a2a review-peer:", err)
+	}
+	return err
+}
+
+func checkReviewPolicy(stderr io.Writer) error {
 	layers, err := cliBackendLayers(stderr)
 	if err != nil {
 		return err
@@ -86,7 +95,6 @@ func textReviewTask(dir, text string) agent.Task {
 func claudeTextReview(ctx context.Context, text string) (string, error) {
 	// The peer's stderr reaches the operator (over SSH too); stdout is the HTTP stream.
 	if err := reviewPolicy(os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "hrn a2a review-peer:", err)
 		return "", err
 	}
 	dir, err := os.MkdirTemp("", "hrn-text-review-")
@@ -273,6 +281,10 @@ func askReview(args []string, stdin io.Reader, stdout, stderr io.Writer, start f
 	data, err := io.ReadAll(io.LimitReader(stdin, reviewLimit+1))
 	if err != nil || len(data) > reviewLimit || len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("a2a: expected bounded review text on stdin")
+	}
+	// JSON would replace invalid bytes, changing the text and its size on the way.
+	if !utf8.Valid(data) {
+		return errors.New("a2a: expected UTF-8 review text on stdin")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
