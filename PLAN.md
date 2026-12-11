@@ -297,6 +297,16 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-11: #1019, a new run with retrieval on stays on its own limited backend (PR #1036). Its
+  knowledge version is bound to its backend and model, so at a remembered limit it waits for that
+  backend's reset under `wait_limit` and is otherwise refused before it starts (CLI exit 2, an MCP
+  error result), naming the pin, a longer wait and `--no-switch`. Starting it on the limited
+  backend instead was tried and dropped in review: after the limit, the carry-on step refuses the
+  partner as intended, so the run would end on an error about a switch nobody asked for.
+  `--no-switch` is the way past a limit remembered too broadly (#1017). Project-server runs go
+  through `hrn exec --worker`, which never switches by limits. Batches already refused the move.
+  Continuations, carry-ons and batch tasks still do not wait for their own reset while the
+  partner is ready: #1034.
 - 2026-12-11: #1030, a relative `dir` in `hrn mcp`'s `run` (PR #1031). `run` and `batch` share
   one rule: a relative `dir` is under `--dir`, never the folder a shared server process happened to
   start in. On Windows `\repo` takes the `--dir` drive and `C:repo` is refused, since both would
