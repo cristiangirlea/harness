@@ -619,6 +619,79 @@ func TestRunToolKeepsARetrievalPinnedRunOnANearlySpentBackend(t *testing.T) {
 	}
 }
 
+func TestRunToolRefusesARetrievalPinnedRunOnALimitedBackend(t *testing.T) {
+	s := connect(t, t.TempDir())
+	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
+	if err := limits.Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	pinned := `"prompt":"fix it","backend":"codex","model":"m-1","mode":"auto","retrieval":"required","retrieval_tenant":"t","retrieval_project":"p","retrieval_revision":"0123456789012345678901234567890123456789","retrieval_version":"v-1"`
+	res := s.call(t, "run", "{"+pinned+"}")
+	if !res.IsError {
+		t.Fatalf("the pinned run was not refused: %s", res.Text())
+	}
+	for _, want := range []string{"codex is at its usage limit", "to keep its retrieval pin", "wait_limit", "no_switch"} {
+		if !strings.Contains(res.Text(), want) {
+			t.Errorf("refusal %q does not say %q", res.Text(), want)
+		}
+	}
+	if recs, _ := runlog.List(5); len(recs) != 0 {
+		t.Fatalf("a refused run recorded %d runs, the first on %s", len(recs), recs[0].Backend)
+	}
+	// no_switch is the way to try a limit that may have lifted.
+	res = s.call(t, "run", "{"+pinned+`,"no_switch":true}`)
+	recs, _ := runlog.List(5)
+	if len(recs) != 1 || recs[0].Backend != "codex" || recs[0].Task.Model != "m-1" {
+		t.Fatalf("no_switch did not start it on codex with m-1: %+v: %s", recs, res.Text())
+	}
+}
+
+func TestRunToolRefusesARetrievalPinnedRunWhoseWaitIsShorterThanTheReset(t *testing.T) {
+	s := connect(t, t.TempDir())
+	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
+	slept := fakeWait(t)
+	if err := limits.Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","model":"m-1","mode":"auto","wait_limit":"1m","retrieval":"required","retrieval_tenant":"t","retrieval_project":"p","retrieval_revision":"0123456789012345678901234567890123456789","retrieval_version":"v-1"}`)
+	if !res.IsError || !strings.Contains(res.Text(), "not waiting") || !strings.Contains(res.Text(), "not started") || len(*slept) != 0 {
+		t.Fatalf("slept %v; want a refusal without a wait: %s", *slept, res.Text())
+	}
+	if recs, _ := runlog.List(5); len(recs) != 0 {
+		t.Fatalf("a refused run recorded %d runs", len(recs))
+	}
+}
+
+func TestRunToolWaitsOnlyForItsOwnResetWhenRetrievalPinned(t *testing.T) {
+	s := connect(t, t.TempDir())
+	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
+	slept := fakeWait(t)
+	var claudeCalls atomic.Int32
+	agent.Register(scripted{"claude", func(agent.Task) agent.Result {
+		claudeCalls.Add(1)
+		return agent.Result{Status: agent.StatusOK, Final: "finished", Turns: 1}
+	}})
+	for b, in := range map[string]time.Duration{"codex": 50 * time.Second, "claude": 20 * time.Second} {
+		if err := limits.Note(b, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(in)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","model":"m-1","mode":"auto","wait_limit":"2m","retrieval":"required","retrieval_tenant":"t","retrieval_project":"p","retrieval_revision":"0123456789012345678901234567890123456789","retrieval_version":"v-1"}`)
+	if claudeCalls.Load() != 0 {
+		t.Fatalf("the pinned run started on claude after claude's sooner reset: %s", res.Text())
+	}
+	if len(*slept) == 0 || (*slept)[0] < 50*time.Second+followup.WaitMargin-5*time.Second {
+		t.Fatalf("slept %v, want a wait for codex's reset in 50s plus the margin: %s", *slept, res.Text())
+	}
+	recs, _ := runlog.List(5)
+	if len(recs) == 0 || recs[len(recs)-1].Backend != "codex" {
+		t.Fatalf("runs %+v, want the first on codex: %s", recs, res.Text())
+	}
+}
+
 func TestRunToolMovesANamedNearlySpentBackendWithoutItsModel(t *testing.T) {
 	s := connect(t, t.TempDir())
 	standIn(t)

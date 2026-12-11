@@ -428,15 +428,20 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 		meant := backend
 		var bothOut bool
 		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval)
+		// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
+		pinned := bothOut && followup.RetrievalOn(opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
-			waited, err := waitToStart(parent, meant, routed, waits)
+			waited, err := waitToStart(parent, meant, routed, !pinned, waits)
 			if err != nil {
 				return 1, err
 			}
 			routed = waited.note
 			if waited.ok {
-				backend = waited.backend
+				backend, pinned = waited.backend, false
 			}
+		}
+		if pinned {
+			return 2, fmt.Errorf("run: %s; not started: a --wait-limit past the reset waits for it, or --no-switch starts it there anyway", routed)
 		}
 		if backend != meant {
 			if routedBy != nil {
@@ -610,12 +615,12 @@ type waitedStart struct {
 	backend, note string
 }
 
-// waitToStart waits for the soonest remembered reset when a new run's backend and partner are both limited; one that cannot wait starts as before.
-func waitToStart(parent context.Context, meant, why string, waits *followup.Budget) (waitedStart, error) {
+// waitToStart waits for the soonest remembered reset when a new run cannot start, counting the partner's only when partner is set.
+func waitToStart(parent context.Context, meant, why string, partner bool, waits *followup.Budget) (waitedStart, error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	def := resolve.DefaultBackendNameIn(runlog.Home())
-	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: true}, nil, waits, func(r followup.Reset) {
+	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: partner}, nil, waits, func(r followup.Reset) {
 		fmt.Fprintf(os.Stderr, "hrn: %s; waiting for %s\n", why, r)
 	})
 	switch {
