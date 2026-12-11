@@ -303,9 +303,11 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 				meant := args.Backend
 				var bothOut bool
 				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, args.Retrieval)
+				// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
+				pinned := bothOut && followup.RetrievalOn(args.Retrieval)
 				if bothOut && args.WaitLimit > 0 {
 					def := resolve.DefaultBackendNameIn(runlog.Home())
-					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: true}, nil, waits, func(r followup.Reset) {
+					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: !pinned}, nil, waits, func(r followup.Reset) {
 						call.Progress(printableNote(routed+"; waiting for "+r.String(), 400))
 					})
 					switch {
@@ -313,6 +315,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 						if args.Backend = r.Backend; meant == "" && r.Backend == def {
 							args.Backend = "" // still the default, not a switch
 						}
+						pinned = false
 						routed += "; waited for " + r.String()
 					case ctx.Err() != nil:
 						return text("run: canceled while waiting for a usage limit to reset", nil, true), nil
@@ -321,6 +324,9 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 					default:
 						routed += "; not waiting: " + err.Error()
 					}
+				}
+				if pinned {
+					return text("run: "+routed+"; not started: a wait_limit past the reset waits for it, or no_switch starts it there anyway", nil, true), nil
 				}
 				if args.Backend != meant {
 					if routedBy != nil {

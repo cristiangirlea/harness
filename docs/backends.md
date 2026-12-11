@@ -573,8 +573,16 @@ the message gives one. Then:
   model it was given belongs to that backend and is dropped. `--no-switch` keeps a run on
   its backend. A run or batch with retrieval on, or a continuation of a run with a
   retrieval pin, stays, since its knowledge version is bound to the backend and model
-  and a move would break the pin ("running on codex to keep its retrieval pin"). A reset further off than its window can last (6 hours for
-  the 5h window, 8 days for the weekly one) is taken as a misread figure and ignored.
+  and a move would break the pin ("running on codex to keep its retrieval pin"). A reset
+  further off than its window can last (6 hours for the 5h window, 8 days for the weekly
+  one) is taken as a misread figure and ignored.
+- A new run with retrieval on is not moved at a remembered limit either. With
+  `--wait-limit` (field `wait_limit`) it waits for that backend's own reset, never the
+  partner's sooner one. Without one, or when the reset is further off, it is not started
+  and says why ("codex is at its usage limit until ...; staying on codex to keep its
+  retrieval pin; not started"). `--no-switch` (field `no_switch`) starts it there anyway,
+  for a limit that may have lifted. A batch task with retrieval on is not moved either: it
+  fails, naming the pin.
 - Under the plan policy, nothing moves automatically to `api`, which is billed per token, unless its endpoint is
   opted in as local (below). Without preferences, gemini, opencode and agy are not partners either.
   Under the plan policy, with a preference, the enabled installed plan backends stand in,
