@@ -4,7 +4,7 @@
 # effects: read, exec
 # parameters: none
 # example: bash scripts/docs-only_test.sh
-# hash: 5d5bcdd8f0e5d85035d52f57cec9b4cb436cf8e7f8bce65371d59b5d4801c04a
+# hash: 2c853edb516c46391c2f7664647ee84abe9a8e544c425ed2d1fa3a5f40cf65bf
 set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)/docs-only.sh
 
@@ -35,4 +35,12 @@ expect true docs/plugins.md
 expect true internal/watch/assets/logo.svg
 expect true .github/workflows/ci.yml
 expect true docs/notes.txt
+expect true .claude/skills/check/SKILL.md
+expect true internal/watch/assets/x.md
+expect false CHANGELOG.md PLAN.md
+got=$(printf 'README.md\0cmd/hrn/main.go' | bash "$script")
+if [[ "$got" != *'"code":true'* ]]; then
+  echo "want code=true for a last name without its NUL, got $got" >&2
+  exit 1
+fi
 echo '{"ok":true}'

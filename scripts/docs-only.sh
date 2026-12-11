@@ -4,7 +4,7 @@
 # effects: read
 # parameters: paths:nul-list=stdin
 # example: bash scripts/docs-only_test.sh
-# hash: 09d1c9a54ef67e5061ca1527663c407d09a2d170cd331987f808d6702c1621a6
+# hash: 90f63009ded854ab551039c0aa7aaf6db8340d6182f52aa5ea371be012876c2c
 set -euo pipefail
 # Documentation is an allowlist: Markdown at the top level except AGENTS.md, Markdown under docs/
 # except docs/plugins.md, images under docs/images/, and the two server READMEs. Other .md files
@@ -24,5 +24,6 @@ while IFS= read -r -d '' f; do
     *) code=true ;;
   esac
 done
-if [ "$files" -eq 0 ]; then code=true; fi
+# read leaves a last name without its closing NUL in f; such input is unclear.
+if [ "$files" -eq 0 ] || [ -n "${f-}" ]; then code=true; fi
 echo "{\"code\":$code,\"files\":$files}"

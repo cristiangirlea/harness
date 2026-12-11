@@ -29,7 +29,7 @@ runners. Releases build on `ubuntu-latest`. These runners are free for public re
 both workflows skip their jobs if the repository is private. No self-hosted runner is needed.
 A change that touches only documentation (top-level `*.md` except AGENTS.md, whose script
 index `scripts/verify.sh` checks; `docs/**/*.md` except `docs/plugins.md`, whose examples a test
-compares with its fixtures; images under `docs/images/`; `server/README.md`;
+compares with its fixtures; `.png`, `.svg`, `.jpg`, `.jpeg`, `.gif` and `.webp` images under `docs/images/`; `server/README.md`;
 `server/deploy/README.md`; the list and its tests are in `scripts/docs-only.sh`)
 builds and tests nothing: CI's `changes` job decides, the required `test` jobs still report with
 their steps skipped, and the other jobs are skipped. Any other `.md` file counts as code.

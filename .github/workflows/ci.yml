@@ -31,7 +31,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          # scripts/docs-only.sh holds the allowlist and its tests. Anything it cannot decide is code.
+          # scripts/docs-only.sh holds the allowlist; its test runs first, so a broken copy in this
+          # change cannot skip the change. Anything it cannot decide is code.
           # --no-renames shows both sides of a rename; -z keeps every name unquoted and whole.
           code=true
           case "$EVENT" in
@@ -41,6 +42,7 @@ jobs:
           esac
           list="$RUNNER_TEMP/changed"
           if [ -n "$range" ] && git -c core.quotePath=false diff --no-renames --name-only -z "$range" > "$list" \
+            && bash scripts/docs-only_test.sh > /dev/null \
             && answer=$(bash scripts/docs-only.sh < "$list") && [[ "$answer" == *'"code":false'* ]]; then
             code=false
           fi
@@ -156,7 +158,7 @@ jobs:
 
   privacy:
     # No personal folders, local work paths or narration of a person in tracked files. It runs
-    # on every change, Markdown-only ones included, since that is where such text comes back.
+    # on every change, documentation-only ones included, since that is where such text comes back.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     steps:
