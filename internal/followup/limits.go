@@ -585,7 +585,11 @@ func ChooseContinuation(req Request, noSwitch bool, freshField string) (pick, wh
 			return req.Backend, "", WaitScope{}, nil
 		}
 		if keep != "" {
-			return req.Backend, limitKeeping(meant, gone, keep), WaitScope{Backend: meant, Account: account, Pinned: true}, nil
+			why := limitKeeping(meant, gone, keep)
+			if freshField != "" {
+				why += "; use " + freshField + " to continue on another account"
+			}
+			return req.Backend, why, WaitScope{Backend: meant, Account: account, Pinned: true}, nil
 		}
 		why := gone
 		if !noSwitch && req.Account == "" {

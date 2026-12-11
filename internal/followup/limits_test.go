@@ -251,7 +251,97 @@ func TestAfterKeepsTheRetrievalPinAtAUsageLimit(t *testing.T) {
 			if len(*slept) != 1 || next.Plan.Backend != "codex" || next.Plan.RetrievalVersion != "kv-7" {
 				t.Fatalf("slept=%v plan=%q, want one wait followed by codex", *slept, next.Plan.Backend)
 			}
+			if mode == "" && (next.Task.Options.Retrieval != "required" || next.Task.Options.RetrievalVersion != "kv-7") {
+				t.Fatalf("carry-on retrieval mode=%q version=%q, want required and kv-7", next.Task.Options.Retrieval, next.Task.Options.RetrievalVersion)
+			}
 		})
+	}
+}
+
+func TestPinnedResumeAtAnAccountLimitOffersFresh(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {
+		{Name: "limited", Home: t.TempDir()}, {Name: "ready", Home: t.TempDir()},
+	}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	prev := agent.Task{Dir: t.TempDir()}
+	rec, err := runlog.Create("codex", prev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Session: "saved", Account: "limited",
+		LimitResets: time.Now().Add(time.Hour),
+		Retrieval:   &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}
+	if err := rec.Close(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := Note("codex", res); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"--fresh", "fresh"} {
+		_, why, scope, err := ChooseContinuation(Request{RunID: rec.ID(), Resume: true}, false, field)
+		if err != nil || scope != (WaitScope{Backend: "codex", Account: "limited", Pinned: true}) ||
+			!strings.Contains(why, "retrieval pin") || !strings.Contains(why, "use "+field+" to continue on another account") {
+			t.Errorf("field=%q why=%q scope=%+v err=%v, want the account wait and fresh hint", field, why, scope, err)
+		}
+	}
+}
+
+func TestAfterCarriesTheRetrievalPinToAReadyAccount(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {
+		{Name: "limited", Home: t.TempDir()}, {Name: "ready", Home: t.TempDir()},
+	}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	prev := agent.Task{Dir: t.TempDir(), Options: agent.Options{WaitLimit: agent.Duration(2 * time.Hour)}}
+	rec, err := runlog.Create("codex", prev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Session: "saved", Account: "limited",
+		LimitResets: time.Now().Add(time.Hour),
+		Retrieval:   &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}
+	if err := rec.Close(res); err != nil {
+		t.Fatal(err)
+	}
+	next, why, err := After(rec.ID(), "codex", prev, res, Waits{})
+	if err != nil || next == nil || next.To != "codex" || !next.Until.IsZero() ||
+		!next.Plan.Fresh || next.Plan.Account != "ready" || next.Plan.RetrievalVersion != "kv-7" {
+		t.Fatalf("next=%+v why=%q err=%v, want a fresh carry-on to codex@ready without a wait", next, why, err)
+	}
+}
+
+func TestChooseContinuationDoesNotWaitOnABackendThatCannotKeepThePin(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	rec, err := runlog.Create("codex", agent.Task{Dir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Close(agent.Result{Backend: "codex", Status: agent.StatusOK, Session: "saved",
+		Retrieval: &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{RunID: rec.ID(), Backend: "claude"}
+	pick, why, scope, err := ChooseContinuation(req, false, "--fresh")
+	if err != nil || pick != "claude" || scope != (WaitScope{}) {
+		t.Fatalf("pick=%q why=%q scope=%+v err=%v, want claude without a wait", pick, why, scope, err)
+	}
+	req.Backend = pick
+	if _, err := Make(req); err == nil || !strings.Contains(err.Error(), "continue on codex") {
+		t.Fatalf("Make error=%v, want a refusal directing the caller to codex", err)
 	}
 }
 

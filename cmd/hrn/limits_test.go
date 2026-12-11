@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -258,11 +259,13 @@ func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, wait string
 		noSwitch   bool
+		guarded    bool
 	}{
 		{name: "without a budget", wait: "0s"},
 		{name: "short budget", wait: "1m"},
 		{name: "reset within budget", wait: "2m"},
 		{name: "no-switch", wait: "2m", noSwitch: true},
+		{name: "guarded", wait: "2m", guarded: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("HRN_HOME", t.TempDir())
@@ -292,10 +295,19 @@ func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
 			if tc.noSwitch {
 				args = append(args, "--no-switch")
 			}
+			if tc.guarded {
+				t.Setenv(tools.GuardedVar, "1")
+			}
 			code, err := cmdRun(append(args, "go on"))
 			recs, listErr := runlog.List(5)
 			if listErr != nil {
 				t.Fatal(listErr)
+			}
+			if tc.guarded {
+				if code != 2 || !errors.Is(err, agent.ErrGuardedWait) || len(*slept) != 0 || len(recs) != 1 {
+					t.Fatalf("code=%d err=%v slept=%v runs=%d, want ErrGuardedWait before starting or sleeping", code, err, *slept, len(recs))
+				}
+				return
 			}
 			if tc.wait != "2m" {
 				if code != 2 || err == nil || !strings.Contains(err.Error(), "retrieval pin") ||

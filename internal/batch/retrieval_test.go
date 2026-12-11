@@ -175,6 +175,29 @@ func TestRetrievalBatchStopsAtAUsageLimitWithoutAWait(t *testing.T) {
 	}
 }
 
+func TestRetrievalBatchNoSwitchRunsTheNextRetryAfterAUsageLimit(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
+	retrievalServer(t, nil)
+	calls := 0
+	agent.Register(stub{"codex", func(_ context.Context, _ agent.Task) agent.Result {
+		calls++
+		if calls == 1 {
+			return agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
+		}
+		return agent.Result{Backend: "codex", Status: agent.StatusOK, Final: "finished"}
+	}})
+	opts := agent.Options{NoSwitch: true, Model: "fixture", Retrieval: "required",
+		RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
+	res, _ := run(t, Spec{Dir: dir, Backend: "codex", Options: opts, Retry: []string{"codex"},
+		Tasks: []Task{{ID: "pinned", Prompt: "answer"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 2 || calls != 2 || tr.Attempts[0].Result.Status != agent.StatusLimited {
+		t.Fatalf("status=%s attempts=%d calls=%d error=%q, want a limited attempt followed by a successful retry", tr.Status, len(tr.Attempts), calls, tr.Error)
+	}
+}
+
 func TestRetrievalBatchSkipsARetryOnItsLimitedBackend(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)

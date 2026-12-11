@@ -647,7 +647,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 					s.decide(flow.StatusOK, text)
 					s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
 				}
-			case pinned:
+			case pinned && !opts.NoSwitch:
 				s.tr.Error = reason
 				return taskEnd{StatusFail, "limited: " + reason}
 			case other != "":

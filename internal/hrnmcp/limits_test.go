@@ -22,6 +22,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/resolve"
 	"github.com/cristiangirlea/harness/internal/retrieval"
 	"github.com/cristiangirlea/harness/internal/runlog"
+	"github.com/cristiangirlea/harness/internal/tools"
 )
 
 // scripted is a backend whose answer a test chooses.
@@ -400,6 +401,7 @@ func TestRunToolPinnedContinuationAtARememberedLimit(t *testing.T) {
 	dir := t.TempDir()
 	s := connect(t, dir)
 	t.Setenv("HRN_SERVER_URL", "")
+	t.Setenv(tools.GuardedVar, "")
 	standIn(t)
 	slept := fakeWait(t)
 	agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
@@ -426,7 +428,31 @@ func TestRunToolPinnedContinuationAtARememberedLimit(t *testing.T) {
 		!strings.Contains(refused.Text(), "not started") || len(*slept) != 0 {
 		t.Errorf("slept %v; want a refusal naming the pin and limit: %s", *slept, refused.Text())
 	}
-	res := s.call(t, "run", args+`,"wait_limit":"2m"}`)
+	waitArgs := args + `,"wait_limit":"2m"}`
+	t.Run("guarded", func(t *testing.T) {
+		t.Setenv(tools.GuardedVar, "1")
+		res := s.call(t, "run", waitArgs)
+		if !res.IsError || res.Text() != agent.ErrGuardedWait.Error() || len(*slept) != 0 {
+			t.Fatalf("slept %v; want ErrGuardedWait before sleeping: %s", *slept, res.Text())
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		orig := followup.WaitSleep
+		canceledInWait := false
+		followup.WaitSleep = func(ctx context.Context, _ time.Duration) error {
+			canceledInWait = true
+			cancel()
+			return ctx.Err()
+		}
+		t.Cleanup(func() { followup.WaitSleep = orig })
+		res, err := runTool(dir, false).Handler(ctx, mcp.Call{Arguments: json.RawMessage(waitArgs), Progress: func(string) {}})
+		if err != nil || !res.IsError || !canceledInWait || !strings.Contains(res.Text(), "canceled while waiting") {
+			t.Fatalf("canceled in wait=%t result=%q err=%v, want the wait cancellation", canceledInWait, res.Text(), err)
+		}
+	})
+	res := s.call(t, "run", waitArgs)
 	if res.IsError || len(*slept) != 1 || (*slept)[0] < 75*time.Second {
 		t.Fatalf("slept %v; want a continuation after codex's reset: %s", *slept, res.Text())
 	}
