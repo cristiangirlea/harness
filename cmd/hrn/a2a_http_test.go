@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"github.com/cristiangirlea/harness/internal/owner"
+	"io"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -136,5 +140,77 @@ func TestA2AHostAndStates(t *testing.T) {
 		if code != 200 || !strings.Contains(body, `"state":"`+c.state+`"`) {
 			t.Fatalf("%s: %d %s", c.status, code, body)
 		}
+	}
+}
+
+func TestA2AStatusStartupChecks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	key := strings.Repeat("c", 32)
+	if err := os.MkdirAll(filepath.Join(home, "runs", "real"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "runs", "real", "task.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	viewer := owner.LocalViewer()
+	if err := checkA2AStatus(key, "real", viewer); err != nil {
+		t.Fatalf("valid start refused: %v", err)
+	}
+	for _, c := range []struct{ name, key, id string }{
+		{"short token", "short", "real"}, {"empty id", key, ""}, {"traversal", key, "../real"},
+		{"separator", key, "a/real"}, {"long id", key, strings.Repeat("r", 129)},
+	} {
+		if err := checkA2AStatus(c.key, c.id, viewer); err == nil {
+			t.Errorf("%s accepted", c.name)
+		}
+	}
+	t.Setenv("HRN_HOME", "")
+	if err := checkA2AStatus(key, "real", viewer); err == nil {
+		t.Error("unset HRN_HOME accepted")
+	}
+}
+
+func TestA2AListenerServesOnItsAddress(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	const id = "served"
+	key := strings.Repeat("l", 32)
+	if err := os.MkdirAll(filepath.Join(home, "runs", id), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "runs", id, "task.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- serveA2AListener(ln, key, id, owner.LocalViewer(), writer) }()
+	base, err := bufio.NewReader(reader).ReadString('\n')
+	if err != nil || strings.TrimSpace(base) != "http://"+ln.Addr().String() {
+		t.Fatalf("announced %q, %v", base, err)
+	}
+	base = strings.TrimSpace(base)
+	get := func(path, token string) int {
+		req, _ := http.NewRequest("GET", base+path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if get("/.well-known/agent-card.json", "") != 200 || get("/tasks/"+id, "") != 401 || get("/tasks/"+id, key) != 200 {
+		t.Fatal("unexpected status over the listener")
+	}
+	ln.Close()
+	if err := <-done; err == nil {
+		t.Fatal("serve ended without the closed listener's error")
 	}
 }

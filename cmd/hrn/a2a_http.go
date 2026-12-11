@@ -36,10 +36,15 @@ func serveA2AStatus(key, id string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return serveA2AListener(ln, key, id, viewer, out)
+}
+
+// serveA2AListener announces ln's URL on out and serves until ln closes.
+func serveA2AListener(ln net.Listener, key, id string, viewer owner.Viewer, out io.Writer) error {
 	defer ln.Close()
 	addr := ln.Addr().String()
 	server := http.Server{Handler: a2aStatusHandler(addr, key, viewer, id), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
-	if _, err = fmt.Fprintln(out, "http://"+addr); err != nil {
+	if _, err := fmt.Fprintln(out, "http://"+addr); err != nil {
 		return err
 	}
 	return server.Serve(ln)

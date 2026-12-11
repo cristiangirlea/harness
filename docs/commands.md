@@ -613,8 +613,9 @@ it. The HTTP is plain, for this machine only.
 - `GET /tasks/RUN_ID` with `Authorization: Bearer TOKEN` returns the run's ID, context
   ID and state: a run without a result is working; `ok` maps to completed, `canceled`
   to canceled, `refused` to rejected and every other known result status to failed.
-- Any other path answers 404, any other method 405, and a request whose `Host` is not
-  the printed address 403.
+- A request whose `Host` is not the printed address answers 403 and any method but
+  GET 405. Without the token every other path answers 401, with it 404, so a caller
+  without the token cannot learn which runs exist.
 
 Ownership is checked at startup and again on every read, and a missing record and one
 the viewer may not read answer alike. History, logs and output are never returned.
@@ -624,8 +625,8 @@ independent client, the A2A Python SDK, against a temporary run store. It is a m
 check that downloads the SDK, so CI does not run it:
 
 ```powershell
-go build -o ./hrn-a2a.exe ./cmd/hrn
-uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py ./hrn-a2a.exe
+go build -o ./hrn.exe ./cmd/hrn
+uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py ./hrn.exe
 ```
 
 #### A text review, locally or over SSH
@@ -633,9 +634,14 @@ uv run --isolated --with a2a-sdk==1.0.0 python cmd/hrn/testdata/a2a_sdk_smoke.py
 `hrn a2a ask [SSH_ALIAS]` sends the text on stdin, at most 64 KiB, for one review by
 Claude and prints the review. Without an alias it starts `hrn a2a review-peer` as a
 child process, which inherits `HRN_A2A_TOKEN`. With an alias it runs that fixed
-command on the alias's host over `ssh -T` with batch mode, strict host key checking
-and no forwarding; that host needs the same `HRN_A2A_TOKEN` in its non-interactive
-environment and an `hrn` with this command on its `PATH`.
+command on the alias's host over `ssh -T -x` with batch mode, strict host key
+checking, no forwarding and no local command; `ssh` itself gets the token cleared, as
+it travels only in the request's `Authorization` header. That host needs the same
+`HRN_A2A_TOKEN` in its non-interactive environment and an `hrn` with this command on
+its `PATH`. The peer's stderr, and the `ssh` errors, show on the caller's stderr. The
+alias is a `Host` entry from your SSH configuration: a letter or digit first, then
+letters, digits, `.`, `_` or `-`. The printed review has control characters replaced,
+so it cannot drive the terminal.
 
 ```powershell
 Get-Content -Raw ./draft.txt | hrn a2a ask
@@ -648,8 +654,12 @@ one bounded message and keeps one task: SendMessage returns the finished task,
 GetTask reads its review, and an identical retry reuses the result while a different
 message is refused. Closing the pipe discards the task.
 
-The review runs on the peer's native Claude plan login: Claude must be enabled in its
-backend preferences, with no provider declared and no named accounts. It runs in a
-fresh temporary folder, read-only, with no tools and no skills, for one turn and at
-most two minutes, and it spends that plan's allowance. Only the text from stdin is
-sent; a failed review reports a failed task without the backend's error.
+The review runs on the peer's native Claude plan login: the peer's backend
+preferences, the organisation's and the user's together, must enable Claude, declare
+no provider for it and name no accounts. It runs in a fresh temporary folder,
+read-only, with no tools and no skills, for one turn and at most two minutes, and it
+spends that plan's allowance. Only the text from stdin is sent; a failed review
+reports a failed task without the backend's error, and a refusal by the preferences
+is written to the peer's stderr. Claude Code still loads the peer user's own configuration (user-level
+instructions and settings) and keeps the session's transcript there, the reviewed
+text included, as it does for any run.

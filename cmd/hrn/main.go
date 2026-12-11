@@ -236,7 +236,7 @@ func main() {
 		if len(os.Args) == 3 && os.Args[2] == "review-peer" {
 			err = reviewPeer(context.Background(), os.Getenv("HRN_A2A_TOKEN"), os.Stdin, os.Stdout, claudeTextReview)
 		} else if len(os.Args) >= 3 && os.Args[2] == "ask" {
-			err = askReview(os.Args[3:])
+			err = askReview(os.Args[3:], os.Stdin, os.Stdout, os.Stderr, reviewCommand)
 		} else if len(os.Args) == 4 && os.Args[2] == "serve" {
 			err = serveA2AStatus(os.Getenv("HRN_A2A_TOKEN"), os.Args[3], os.Stdout)
 		} else if len(os.Args) != 2 {

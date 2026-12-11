@@ -19,12 +19,14 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
-	"github.com/cristiangirlea/harness/internal/prefs"
-	"github.com/cristiangirlea/harness/internal/runlog"
 )
 
 const reviewOrigin = "http://hrn.invalid"
 const reviewLimit = 64 << 10
+
+// JSON escaping can grow text sixfold (`<` becomes \u003c); the envelope and headers fit in the rest.
+const reviewWire = 6*reviewLimit + 4096
+const reviewFrame = reviewWire + 16<<10
 
 type reviewPart struct {
 	Text string `json:"text"`
@@ -56,21 +58,43 @@ type reviewResult struct {
 }
 type reviewer func(context.Context, string) (string, error)
 
+// reviewPolicy refuses the review unless the merged organisation and user preferences allow
+// Claude on its native plan login.
+func reviewPolicy(stderr io.Writer) error {
+	layers, err := cliBackendLayers(stderr)
+	if err != nil {
+		return err
+	}
+	p := layers.Effective
+	if err := p.Check("claude"); err != nil {
+		return err
+	}
+	if p.ProviderTarget("claude") != "" || len(p.Accounts["claude"]) != 0 {
+		return errors.New("review requires the native Claude plan login, without a provider or named accounts")
+	}
+	return nil
+}
+
+func textReviewTask(dir, text string) agent.Task {
+	task := agent.Task{Dir: dir, Prompt: "Review the following supplied text. Give actionable feedback.\n\n" + text, NoTools: true, ChildEnv: []string{"HRN_A2A_TOKEN="}}
+	task.Mode = agent.ModeReadOnly
+	task.NoSkills = true
+	task.MaxTurns = 1
+	return task
+}
+
 func claudeTextReview(ctx context.Context, text string) (string, error) {
-	p, err := prefs.Load(runlog.Home())
-	if err != nil || !p.Enabled("claude") || p.ProviderTarget("claude") != "" || len(p.Accounts["claude"]) != 0 {
-		return "", errors.New("review requires an enabled native Claude plan login")
+	// The peer's stderr reaches the operator (over SSH too); stdout is the HTTP stream.
+	if err := reviewPolicy(os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "hrn a2a review-peer:", err)
+		return "", err
 	}
 	dir, err := os.MkdirTemp("", "hrn-text-review-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	task := agent.Task{Dir: dir, Prompt: "Review the following supplied text. Give actionable feedback.\n\n" + text, NoTools: true, ChildEnv: []string{"HRN_A2A_TOKEN="}}
-	task.Mode = agent.ModeReadOnly
-	task.NoSkills = true
-	task.MaxTurns = 1
-	result := agent.NewClaudeBackend().Run(ctx, task, func(agent.Event) {})
+	result := agent.NewClaudeBackend().Run(ctx, textReviewTask(dir, text), func(agent.Event) {})
 	if result.Status != agent.StatusOK || strings.TrimSpace(result.Final) == "" || len(result.Final) > reviewLimit {
 		return "", errors.New("review unavailable")
 	}
@@ -139,13 +163,13 @@ func reviewPeer(ctx context.Context, key string, in io.Reader, out io.Writer, ba
 	stream := bufio.NewReader(in)
 	for {
 		// Bound the complete request including headers before parsing it.
-		limited := &io.LimitedReader{R: stream, N: 2 * reviewLimit}
+		limited := &io.LimitedReader{R: stream, N: reviewFrame}
 		reader := bufio.NewReader(limited)
 		req, err := http.ReadRequest(reader)
 		if err == io.EOF {
 			return nil
 		}
-		if err != nil || req.ContentLength > reviewLimit || req.ContentLength < 0 || len(req.TransferEncoding) > 0 {
+		if err != nil || req.ContentLength > reviewWire || req.ContentLength < 0 || len(req.TransferEncoding) > 0 {
 			return errors.New("a2a: invalid HTTP request")
 		}
 		code, value := session.dispatch(ctx, req)
@@ -170,7 +194,8 @@ func reviewPeer(ctx context.Context, key string, in io.Reader, out io.Writer, ba
 }
 
 func readReview(ctx context.Context, key, text string, in io.Reader, out io.Writer) (string, error) {
-	reader := bufio.NewReader(in)
+	limited := &io.LimitedReader{R: in}
+	reader := bufio.NewReader(limited)
 	exchange := func(method, path string, data []byte, target any) error {
 		req, err := http.NewRequestWithContext(ctx, method, reviewOrigin+path, bytes.NewReader(data))
 		if err != nil {
@@ -182,6 +207,8 @@ func readReview(ctx context.Context, key, text string, in io.Reader, out io.Writ
 		if err = req.Write(out); err != nil {
 			return err
 		}
+		// A hostile peer must not grow headers or a drained body without bound.
+		limited.N = reviewFrame
 		res, err := http.ReadResponse(reader, req)
 		if err != nil {
 			return err
@@ -190,8 +217,8 @@ func readReview(ctx context.Context, key, text string, in io.Reader, out io.Writ
 		if res.StatusCode != 200 {
 			return fmt.Errorf("a2a: peer returned HTTP %d", res.StatusCode)
 		}
-		raw, err := io.ReadAll(io.LimitReader(res.Body, 4*reviewLimit+1))
-		if err != nil || len(raw) > 4*reviewLimit {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, reviewWire+1))
+		if err != nil || len(raw) > reviewWire {
 			return errors.New("invalid peer response")
 		}
 		return json.Unmarshal(raw, target)
@@ -220,28 +247,44 @@ func readReview(ctx context.Context, key, text string, in io.Reader, out io.Writ
 
 var reviewAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
-func askReview(args []string) error {
+// reviewCommand starts the peer as a child of this executable, or on alias's host over SSH.
+func reviewCommand(ctx context.Context, alias string) (*exec.Cmd, error) {
+	if alias != "" {
+		cmd := exec.CommandContext(ctx, "ssh", "-T", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "PermitLocalCommand=no", "--", alias, "hrn a2a review-peer")
+		// The token travels in the Authorization header, never to ssh or its configured commands.
+		cmd.Env = append(os.Environ(), "HRN_A2A_TOKEN=")
+		return cmd, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, exe, "a2a", "review-peer"), nil
+}
+
+func askReview(args []string, stdin io.Reader, stdout, stderr io.Writer, start func(context.Context, string) (*exec.Cmd, error)) error {
 	if len(args) > 1 || (len(args) == 1 && !reviewAlias.MatchString(args[0])) {
 		return errors.New("usage: hrn a2a ask [SSH_ALIAS] < text")
 	}
 	key := os.Getenv("HRN_A2A_TOKEN")
 	if len(key) < 32 {
-		return errors.New("a2a: missing session token")
+		return errors.New("a2a: set a private HRN_A2A_TOKEN of at least 32 characters")
 	}
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, reviewLimit+1))
+	data, err := io.ReadAll(io.LimitReader(stdin, reviewLimit+1))
 	if err != nil || len(data) > reviewLimit || len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("a2a: expected bounded review text on stdin")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
-	exe, err := os.Executable()
+	alias := ""
+	if len(args) == 1 {
+		alias = args[0]
+	}
+	cmd, err := start(ctx, alias)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, exe, "a2a", "review-peer")
-	if len(args) == 1 {
-		cmd = exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "--", args[0], "hrn a2a review-peer")
-	}
+	cmd.Stderr = stderr
 	to, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -265,6 +308,7 @@ func askReview(args []string) error {
 	if waitErr != nil {
 		return waitErr
 	}
-	_, err = fmt.Fprintln(os.Stdout, result)
+	// The review is model text a peer controls: no terminal control sequences reach the screen.
+	_, err = fmt.Fprintln(stdout, printable(result))
 	return err
 }

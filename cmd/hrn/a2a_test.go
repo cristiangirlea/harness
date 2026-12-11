@@ -38,3 +38,24 @@ func TestA2ALocal(t *testing.T) {
 		}
 	}
 }
+
+func TestA2ALocalBounds(t *testing.T) {
+	key := strings.Repeat("k", 32)
+	card := `{"token":"` + key + `","operation":"Card"}`
+	for name, c := range map[string]struct{ key, input string }{
+		"short key": {"short", `{"token":"short","operation":"Card"}`},
+		"oversized": {key, `{"token":"` + key + `","operation":"Card","id":"` + strings.Repeat("i", 4096) + `"}`},
+		"unknown":   {key, `{"token":"` + key + `","operation":"Card","extra":1}`},
+		"trailing":  {key, card + `{}`},
+		"not json":  {key, `token`},
+	} {
+		var out bytes.Buffer
+		if err := a2aLocal(c.key, strings.NewReader(c.input), &out); err == nil || out.Len() != 0 {
+			t.Errorf("%s: error %v, output %q", name, err, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := a2aLocal(key, strings.NewReader(card+"\n"), &out); err != nil {
+		t.Fatalf("trailing whitespace refused: %v", err)
+	}
+}
