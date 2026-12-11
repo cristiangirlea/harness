@@ -44,8 +44,10 @@ type attemptPlan struct {
 	hide []string
 	// Another backend's attempt looks up its fallback row by the first choice's purpose.
 	firstRoute *runlog.RoutedBy
-	backoff    time.Duration
-	planned    bool
+	// The model the loop worked out for modelBackend, so the route table is read once per attempt.
+	modelBackend, model, effort string
+	backoff                     time.Duration
+	planned                     bool
 }
 
 // An attempt that errs before any gate is retried on its backend after a doubling delay, a few times at most.
@@ -374,7 +376,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				continue
 			}
 		}
-		model, _, _ := plan.modelFor(name, opts)
+		model, effort, routedBy := plan.modelFor(name, opts)
 		if !opts.NoSwitch && atReset == nil && retryOn == nil {
 			keep := ""
 			if retrievalOn(opts) {
@@ -411,7 +413,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			}
 			if pick != name {
 				plan.switchedFrom, name = name, pick
-				model, _, _ = plan.modelFor(name, opts)
+				model, effort, routedBy = plan.modelFor(name, opts)
 				plan.freshAccount = false
 				s.decide(flow.StatusOK, why)
 				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: why})
@@ -551,6 +553,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			at.Lean = agent.Bool(true) // lean by default in a batch
 		}
 		plan.number = len(s.tr.Attempts) + 1
+		plan.modelBackend, plan.model, plan.effort, plan.routedBy = name, model, effort, routedBy
 		plan.reason = attemptReason(append(slices.Clone(s.tr.Attempts), Attempt{Backend: name, Continued: plan.continued, SwitchedFrom: plan.switchedFrom, Backoff: agent.Duration(plan.backoff)}), len(s.tr.Attempts))
 		out, err := runAttempt(s.ctx, b, s.t.ID, at, plan, expect, guard, gates, s.fw, s.notify, report, s.spec.NoTurnDefault)
 		s.tr.Attempts = append(s.tr.Attempts, out.att)
@@ -918,7 +921,10 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 		}
 	}()
 	task.ChildEnv = env
-	task.Model, task.Effort, plan.routedBy = plan.modelFor(b.Name(), task.Options)
+	if plan.modelBackend != b.Name() {
+		plan.model, plan.effort, plan.routedBy = plan.modelFor(b.Name(), task.Options)
+	}
+	task.Model, task.Effort = plan.model, plan.effort
 
 	turnDefault := !noTurnDefault && resolve.ApplyTurnDefault(&task, b.Name())
 	route := ""

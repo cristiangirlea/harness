@@ -288,6 +288,68 @@ func TestRoutedCarryOnChecksThePartnersFallbackModel(t *testing.T) {
 	}
 }
 
+func TestASwitchedAttemptChoosesItsAccountForThePartnersFallbackModel(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	pref := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {{Name: "first", Home: t.TempDir()}, {Name: "second", Home: t.TempDir()}}}}
+	if err := prefs.Save(runlog.Home(), pref); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour)
+	if err := limits.NoteAccount("claude", "", agent.Result{Status: agent.StatusLimited, LimitResets: soon}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"first", "second"} {
+		if err := limits.NoteAccount("codex", account, agent.Result{Status: agent.StatusLimited, LimitModel: "Spark", LimitResets: soon}, "spark-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(runlog.Home(), "route.json"), []byte(`{"implement":{"backend":"claude","model":"opus-x",
+		"fallbacks":[{"backend":"codex","model":"spark-1"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var codexCalls int
+	agent.Register(stub{"codex", func(context.Context, agent.Task) agent.Result {
+		codexCalls++
+		return agent.Result{Backend: "codex", Status: agent.StatusOK}
+	}})
+	res, _ := run(t, Spec{Dir: dir, Tasks: []Task{{ID: "switched", Prompt: "Implement a widget"}}})
+	if tr := res.Tasks[0]; codexCalls != 0 || tr.Status == StatusPass || !strings.Contains(tr.Error, "usage limit") {
+		t.Fatalf("codex ran %d times, task %+v; want no codex account for the limited fallback model", codexCalls, tr)
+	}
+}
+
+func TestASwitchedAttemptReadsItsFallbackRouteOnce(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	if err := limits.NoteAccount("claude", "", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runlog.Home(), "route.json"), []byte(`{"implement":{"backend":"claude","model":"opus-x",
+		"fallbacks":[{"backend":"codex","effort":"bogus"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	agent.Register(stub{"codex", func(context.Context, agent.Task) agent.Result {
+		return agent.Result{Backend: "codex", Status: agent.StatusOK}
+	}})
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	prev := os.Stderr
+	os.Stderr = stderr
+	defer func() { os.Stderr = prev }()
+	res, _ := run(t, Spec{Dir: dir, Tasks: []Task{{ID: "switched", Prompt: "Implement a widget"}}})
+	if tr := res.Tasks[0]; len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "codex" {
+		t.Fatalf("task = %+v, want one attempt carried to codex", tr)
+	}
+	data, _ := os.ReadFile(stderr.Name())
+	if got := strings.Count(string(data), "ignoring the fallback route"); got != 1 {
+		t.Errorf("fallback warnings = %d, want one per attempt: %q", got, data)
+	}
+}
+
 func TestBatchRemembersModelLimitWithoutAReset(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		t.Run(fmt.Sprintf("same model=%t", same), func(t *testing.T) {
