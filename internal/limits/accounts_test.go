@@ -19,16 +19,65 @@ func TestAccountLimitsKeepOldBackendKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.LimitResets = now.Add(2 * time.Hour)
-	if err := NoteAccount("codex", "team-a", res); err != nil {
+	if err := NoteAccount("codex", "team-a", res, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := Until("codex", now); !got.Equal(now.Add(time.Hour)) {
 		t.Fatalf("backend limit: %v", got)
+	}
+	if got := UntilModel("codex", "", "gpt", now); !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("old limit for a named model: %v", got)
 	}
 	if got := UntilAccount("codex", "team-a", now); !got.Equal(res.LimitResets) {
 		t.Fatalf("account limit: %v", got)
 	}
 	if !UntilAccount("codex", "team-b", now).IsZero() || !UntilAccount("codex", "team-a", res.LimitResets).IsZero() {
 		t.Fatal("unrelated or expired limit")
+	}
+}
+
+func TestModelLimits(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	res := kernel.Result{Status: kernel.StatusLimited, LimitResets: reset, LimitModel: "Fable"}
+	for _, account := range []string{"", "team-a"} {
+		requested := "claude-fable-5-2"
+		if account == "team-a" {
+			requested = ""
+		}
+		if err := NoteAccount("claude", account, res, requested); err != nil {
+			t.Fatal(err)
+		}
+		if e := load()[accountKey("claude", account)+"#fable"]; !e.Until.Equal(reset) || e.Model != "Fable" || e.DefaultModel != (requested == "") {
+			t.Errorf("account %q: stored entry = %+v", account, e)
+		}
+		for _, model := range []string{"FABLE", "claude-fable-5-2", "sonnet", ""} {
+			want := time.Time{}
+			if model == "FABLE" || model == "claude-fable-5-2" || model == "" && requested == "" {
+				want = reset
+			}
+			if got := UntilModel("claude", account, model, now); !got.Equal(want) {
+				t.Errorf("account %q model %q: reset = %v, want %v", account, model, got, want)
+			}
+		}
+		if got := UntilAccount("claude", account, now); !got.IsZero() {
+			t.Errorf("account %q: plan reset = %v", account, got)
+		}
+	}
+	if got := Status("claude", now); got != "" {
+		t.Errorf("Status = %q", got)
+	}
+	for _, planReset := range []time.Time{now.Add(time.Minute), now.Add(2 * time.Hour)} {
+		if err := Note("claude", kernel.Result{Status: kernel.StatusLimited, LimitResets: planReset}); err != nil {
+			t.Fatal(err)
+		}
+		want := reset
+		if planReset.After(reset) {
+			want = planReset
+		}
+		if got := UntilModel("claude", "", "fable", now); !got.Equal(want) {
+			t.Errorf("combined reset = %v, want %v", got, want)
+		}
 	}
 }

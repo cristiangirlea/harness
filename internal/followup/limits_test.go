@@ -63,36 +63,64 @@ func TestPickMovesALimitedBackendToItsPartner(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t, true, true)
 	now := time.Now()
-	_ = Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)})
+	_ = Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, "")
 
-	pick, why, _ := Pick("codex", now, nil)
+	pick, why, _ := Pick("codex", "", now, nil)
 	if pick != "claude" {
 		t.Fatalf("Pick = %q, want claude", pick)
 	}
 	if !strings.Contains(why, "codex") || !strings.Contains(why, "claude") || !strings.Contains(why, "usage limit") {
 		t.Errorf("why = %q, want it to name both and the limit", why)
 	}
-	if pick, why, _ := Pick("claude", now, nil); pick != "claude" || why != "" {
+	if pick, why, _ := Pick("claude", "", now, nil); pick != "claude" || why != "" {
 		t.Errorf("an unlimited backend stays: %q %q", pick, why)
 	}
-	if pick, _, _ := Pick("api", now, nil); pick != "api" {
+	if pick, _, _ := Pick("api", "", now, nil); pick != "api" {
 		t.Errorf("api has no partner and stays: %q", pick)
+	}
+}
+
+func TestRoutingMovesOnlyTheLimitedModel(t *testing.T) {
+	standIn(t, true, true)
+	for _, requested := range []string{"fable", ""} {
+		t.Setenv("HRN_HOME", t.TempDir())
+		res := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour), LimitModel: "Fable"}
+		task := agent.Task{Options: agent.Options{Model: requested, NoSwitch: true}}
+		if next, why, err := After("", "claude", task, res, Waits{}); next != nil || why != "" || err != nil {
+			t.Fatalf("After = %v, %q, %v", next, why, err)
+		}
+		for _, model := range []string{"sonnet", "fable", ""} {
+			want := "claude"
+			if model == "fable" || model == "" && requested == "" {
+				want = "codex"
+			}
+			if got, _, err := ChooseContinuation(Request{Backend: "claude", Model: model}, false, ""); err != nil || got != want {
+				t.Errorf("limited request %q, continued model %q: backend = %q, error = %v, want %q", requested, model, got, err, want)
+			}
+			if got, _, _ := ChooseWaiting("claude", "off", model); got != want {
+				t.Errorf("limited request %q, new model %q: backend = %q, want %q", requested, model, got, want)
+			}
+			scope := WaitScope{Backend: "claude", Model: model}
+			if reset := scope.soonest(time.Now(), nil); reset.Until.IsZero() != (want == "claude") {
+				t.Errorf("limited request %q, waiting model %q: reset = %v", requested, model, reset.Until)
+			}
+		}
 	}
 }
 
 func TestPickStaysWhenThePartnerCannotTakeOver(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	now := time.Now()
-	_ = Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)})
+	_ = Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, "")
 
 	standIn(t, false, true)
-	if pick, _, both := Pick("codex", now, nil); pick != "codex" || both {
+	if pick, _, both := Pick("codex", "", now, nil); pick != "codex" || both {
 		t.Errorf("claude is not installed, Pick = %q (both out %v)", pick, both)
 	}
 
 	standIn(t, true, true)
-	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(2 * time.Hour)})
-	pick, why, both := Pick("codex", now, nil)
+	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(2 * time.Hour)}, "")
+	pick, why, both := Pick("codex", "", now, nil)
 	if pick != "codex" || !both {
 		t.Errorf("claude is limited too, Pick = %q (both out %v)", pick, both)
 	}
@@ -106,11 +134,11 @@ func TestPickCountsALimitReachedInTheCallersOwnWork(t *testing.T) {
 	standIn(t, true, true)
 	now := time.Now()
 	// The Fable limit gives no time, so nothing is on file; the task knows.
-	pick, why, _ := Pick("claude", now, Spent{"claude": true})
+	pick, why, _ := Pick("claude", "", now, Spent{"claude": true})
 	if pick != "codex" || !strings.Contains(why, "earlier in this task") {
 		t.Errorf("Pick = %q, %q", pick, why)
 	}
-	if _, _, both := Pick("claude", now, Spent{"claude": true, "codex": true}); !both {
+	if _, _, both := Pick("claude", "", now, Spent{"claude": true, "codex": true}); !both {
 		t.Error("both spent in this task, yet not both out")
 	}
 }
@@ -257,7 +285,7 @@ func TestAfterLeavesARunAloneWhenItShould(t *testing.T) {
 		t.Error("api has no partner")
 	}
 
-	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	next, why, err := After(id, "codex", agent.Task{Prompt: "x", Dir: dir}, limited, Waits{})
 	if next != nil || err != nil {
 		t.Fatalf("claude is limited too, yet: %v %v", next, err)
@@ -289,8 +317,8 @@ func TestAPartnerThatWouldBillPerTokenDoesNotStandIn(t *testing.T) {
 				t.Fatalf("the reason shows the variable's value: %q", why)
 			}
 
-			_ = Note(c.limited, agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)})
-			if pick, _, both := Pick(c.limited, now, nil); pick != c.limited || both {
+			_ = Note(c.limited, agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, "")
+			if pick, _, both := Pick(c.limited, "", now, nil); pick != c.limited || both {
 				t.Errorf("Pick(%s) = %q (both out %v); want it to stay", c.limited, pick, both)
 			}
 
@@ -345,10 +373,10 @@ func TestPickAndChooseExplainWhyAMeteredPartnerWasSkipped(t *testing.T) {
 	standIn(t, true, true)
 	t.Setenv("ANTHROPIC_API_KEY", "fake-secret-value")
 	now := time.Now()
-	if err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}); err != nil {
+	if err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, ""); err != nil {
 		t.Fatal(err)
 	}
-	pick, why, both := Pick("codex", now, nil)
+	pick, why, both := Pick("codex", "", now, nil)
 	if pick != "codex" || both || !strings.Contains(why, "ANTHROPIC_API_KEY") || !strings.Contains(why, "per token") {
 		t.Errorf("Pick = %q, %q, %v; want codex and the refusal reason", pick, why, both)
 	}

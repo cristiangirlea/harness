@@ -85,14 +85,14 @@ func planPartner(backend string) bool {
 }
 
 // Note checks preferences before persisting a known limit reset.
-func Note(backend string, res agent.Result) error {
+func Note(backend string, res agent.Result, requestedModel string) error {
 	if res.Status != agent.StatusLimited || res.LimitResets.IsZero() {
 		return nil
 	}
 	if _, err := resolve.BackendPreferences(runlog.Home()); err != nil {
 		return err
 	}
-	return limits.NoteAccount(backend, res.Account, res)
+	return limits.NoteAccount(backend, res.Account, res, requestedModel)
 }
 
 // Spent tracks task-local limits without known resets too.
@@ -100,6 +100,14 @@ type Spent map[string]bool
 
 func (s Spent) Mark(backend, account string) {
 	s[accountLabel(backend, account)] = true
+}
+
+func (s Spent) MarkLimit(backend, requestedModel string, res agent.Result) {
+	if res.LimitModel == "" {
+		s.Mark(backend, res.Account)
+		return
+	}
+	s[modelLabel(backend, res.Account, requestedModel)] = true
 }
 
 func (s Spent) hasAccount(backend string) bool {
@@ -118,12 +126,16 @@ func accountLabel(backend, account string) string {
 	return backend + "@" + account
 }
 
-func (s Spent) out(backend, account string, now time.Time) string {
+func modelLabel(backend, account, model string) string {
+	return accountLabel(backend, account) + "#" + strings.ToLower(model)
+}
+
+func (s Spent) out(backend, account, model string, now time.Time) string {
 	label := accountLabel(backend, account)
-	if s[label] {
+	if s[label] || s[modelLabel(backend, account, model)] {
 		return label + " reached its usage limit earlier in this task"
 	}
-	if until := limits.UntilAccount(backend, account, now); !until.IsZero() {
+	if until := limits.UntilModel(backend, account, model, now); !until.IsZero() {
 		return fmt.Sprintf("%s is at its usage limit until %s", label, when(until))
 	}
 	return ""
@@ -134,10 +146,10 @@ func Account(backend, asked string, now time.Time, spent Spent) (prefs.Account, 
 	if err != nil {
 		return prefs.Account{}, false, err.Error()
 	}
-	return chooseAccount(p, backend, asked, now, spent)
+	return chooseAccount(p, backend, asked, "", now, spent)
 }
 
-func chooseAccount(p prefs.Prefs, backend, asked string, now time.Time, spent Spent) (prefs.Account, bool, string) {
+func chooseAccount(p prefs.Prefs, backend, asked, model string, now time.Time, spent Spent) (prefs.Account, bool, string) {
 	accounts := p.AccountsFor(backend)
 	if len(accounts) == 0 {
 		if asked != "" {
@@ -148,7 +160,7 @@ func chooseAccount(p prefs.Prefs, backend, asked string, now time.Time, spent Sp
 	if asked != "" {
 		for _, a := range accounts {
 			if a.Name == asked {
-				return a, true, spent.out(backend, a.Name, now)
+				return a, true, spent.out(backend, a.Name, model, now)
 			}
 		}
 		return prefs.Account{}, true, fmt.Sprintf("unknown %s account", backend)
@@ -157,7 +169,7 @@ func chooseAccount(p prefs.Prefs, backend, asked string, now time.Time, spent Sp
 	bestLeft := -1.0
 	var skipped []string
 	for _, a := range accounts {
-		if why := spent.out(backend, a.Name, now); why != "" {
+		if why := spent.out(backend, a.Name, model, now); why != "" {
 			skipped = append(skipped, why)
 			continue
 		}
@@ -199,13 +211,13 @@ func AccountStatus(backend string, a prefs.Account, now time.Time) (line, usage 
 	return line, usage, until
 }
 
-func backendOut(p prefs.Prefs, backend string, now time.Time, spent Spent) string {
+func backendOut(p prefs.Prefs, backend, model string, now time.Time, spent Spent) string {
 	accounts := p.AccountsFor(backend)
 	if len(accounts) == 0 {
-		return spent.out(backend, "", now)
+		return spent.out(backend, "", model, now)
 	}
 	for _, a := range accounts {
-		if spent.out(backend, a.Name, now) == "" {
+		if spent.out(backend, a.Name, model, now) == "" {
 			return ""
 		}
 	}
@@ -258,14 +270,11 @@ func BackendFor(name, account string) (agent.Backend, error) {
 }
 
 func (p Plan) BackendFor(name string) (agent.Backend, error) {
-	if !p.defaultAccount {
-		return BackendFor(name, p.Account)
-	}
 	return backendFor(name, p, nil)
 }
 
-func (s Spent) Backend(name string) (agent.Backend, error) {
-	return backendFor(name, Plan{}, s)
+func (s Spent) Backend(name, model string) (agent.Backend, error) {
+	return backendFor(name, Plan{Model: model}, s)
 }
 
 func backendFor(name string, plan Plan, spent Spent) (agent.Backend, error) {
@@ -324,7 +333,7 @@ func (e AccountLimitError) Error() string { return string(e) }
 func (p Plan) configureCLI(b agent.Backend, pref prefs.Prefs, spent Spent) (agent.Backend, error) {
 	var account prefs.Account
 	if !p.defaultAccount {
-		chosen, configured, why := chooseAccount(pref, b.Name(), p.Account, time.Now(), spent)
+		chosen, configured, why := chooseAccount(pref, b.Name(), p.Account, p.Model, time.Now(), spent)
 		if (p.Account != "" || configured && chosen.Name == "") && why != "" {
 			if chosen.Name != "" || p.Account == "" {
 				return nil, AccountLimitError(why)
@@ -396,7 +405,7 @@ func ready(p prefs.Prefs, backend string, now time.Time, spent Spent) (bool, str
 			}
 			return planReady(p, backend, now, spent)
 		}
-		if why := backendOut(p, backend, now, spent); why != "" {
+		if why := backendOut(p, backend, "", now, spent); why != "" {
 			return false, why
 		}
 		return true, ""
@@ -427,7 +436,7 @@ func planReady(p prefs.Prefs, backend string, now time.Time, spent Spent) (bool,
 			return false, fmt.Sprintf("%s would bill per token, not to a plan, since %s is set", backend, name)
 		}
 	}
-	if why := backendOut(p, backend, now, spent); why != "" {
+	if why := backendOut(p, backend, "", now, spent); why != "" {
 		return false, why
 	}
 	return true, ""
@@ -436,14 +445,14 @@ func planReady(p prefs.Prefs, backend string, now time.Time, spent Spent) (bool,
 func when(t time.Time) string { return t.Local().Format("Jan 2 15:04") }
 
 // Pick returns backend unless it is limited or nearly spent and its partner is ready; bothOut means pick stays backend.
-func Pick(backend string, now time.Time, spent Spent) (pick, why string, bothOut bool) {
-	return PickKeeping(backend, now, spent, "")
+func Pick(backend, model string, now time.Time, spent Spent) (pick, why string, bothOut bool) {
+	return PickKeeping(backend, model, now, spent, "")
 }
 
 // PickKeeping is Pick for work that a nearly spent plan must not move; keep says why, and "" allows the move.
-func PickKeeping(backend string, now time.Time, spent Spent, keep string) (pick, why string, bothOut bool) {
+func PickKeeping(backend, model string, now time.Time, spent Spent, keep string) (pick, why string, bothOut bool) {
 	p, _ := resolve.BackendPreferences(runlog.Home())
-	if gone := backendOut(p, backend, now, spent); gone != "" {
+	if gone := backendOut(p, backend, model, now, spent); gone != "" {
 		return pickPartner(p, backend, gone, now, spent)
 	}
 	low := quotaLow(p, backend, now)
@@ -510,7 +519,7 @@ func pickPartner(p prefs.Prefs, backend, gone string, now time.Time, spent Spent
 		return backend, "", false
 	}
 	if ok, reason := Ready(other, now, spent); !ok {
-		return backend, gone + "; " + reason, backendOut(p, other, now, spent) != ""
+		return backend, gone + "; " + reason, backendOut(p, other, "", now, spent) != ""
 	}
 	return other, fmt.Sprintf("%s; starting on %s instead", gone, other), false
 }
@@ -555,6 +564,11 @@ func ChooseContinuation(req Request, noSwitch bool, freshField string) (string, 
 	if meant == "" {
 		meant = resolve.DefaultBackendNameIn(runlog.Home())
 	}
+	model := req.Model
+	if model == "" && req.RunID != "" {
+		chain, _, _ := runlog.Chain(req.RunID)
+		model = latestModel(chain, meant)
+	}
 	now := time.Now()
 	p, _ := resolve.BackendPreferences(runlog.Home())
 	account := prev.Result.Account
@@ -563,7 +577,7 @@ func ChooseContinuation(req Request, noSwitch bool, freshField string) (string, 
 		if account != "" && !slices.ContainsFunc(p.AccountsFor(meant), func(a prefs.Account) bool { return a.Name == account }) {
 			return req.Backend, "", nil
 		}
-		gone := Spent(nil).out(meant, account, now)
+		gone := Spent(nil).out(meant, account, model, now)
 		if gone == "" {
 			return req.Backend, "", nil
 		}
@@ -583,7 +597,7 @@ func ChooseContinuation(req Request, noSwitch bool, freshField string) (string, 
 		return req.Backend, why, nil
 	}
 	if !noSwitch && req.Account == "" {
-		pick, why, _ := PickKeeping(meant, now, nil, req.keep())
+		pick, why, _ := PickKeeping(meant, model, now, nil, req.keep())
 		if pick != meant {
 			return pick, why, nil
 		}
@@ -661,7 +675,7 @@ func After(prevID, backend string, prev agent.Task, res agent.Result, w Waits) (
 	if res.Status != agent.StatusLimited {
 		return nil, "", nil
 	}
-	if err := Note(backend, res); err != nil {
+	if err := Note(backend, res, prev.Model); err != nil {
 		// Persistence failure costs only a future limited start; the error can name a path, so it is not repeated.
 		why = "the usage-limit reset could not be saved; "
 	}
@@ -684,18 +698,18 @@ func After(prevID, backend string, prev agent.Task, res agent.Result, w Waits) (
 		if prev.WaitLimit <= 0 {
 			return nil, "", nil
 		}
-		return waitCarry(prevID, backend, prev, res, why+msg, w.Budget, WaitScope{Backend: backend, Account: res.Account, Pinned: pinned})
+		return waitCarry(prevID, backend, prev, res, why+msg, w.Budget, WaitScope{Backend: backend, Account: res.Account, Model: prev.Model, Pinned: pinned})
 	}
 	if ok, reason := Ready(other, now, spent); !ok {
 		return waitCarry(prevID, backend, prev, res, why+reason+", so the run stays "+string(agent.StatusLimited), w.Budget,
-			WaitScope{Backend: backend, Account: res.Account, Pinned: pinned, Partner: !pinned && !retrievalPinned})
+			WaitScope{Backend: backend, Account: res.Account, Model: prev.Model, Pinned: pinned, Partner: !pinned && !retrievalPinned})
 	}
 
 	account := ""
 	if other == backend {
 		a, _, _ := Account(backend, "", now, spent)
 		if a.Name == "" {
-			return waitCarry(prevID, backend, prev, res, why+backend+" accounts are all at their usage limit", w.Budget, WaitScope{Backend: backend, Account: res.Account, Pinned: pinned})
+			return waitCarry(prevID, backend, prev, res, why+backend+" accounts are all at their usage limit", w.Budget, WaitScope{Backend: backend, Account: res.Account, Model: prev.Model, Pinned: pinned})
 		}
 		account = a.Name
 	}

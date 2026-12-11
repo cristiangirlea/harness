@@ -434,7 +434,7 @@ func TestRunToolCarriesOnOnTheLocalAPIWhenEveryPlanIsLimited(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	// The first call carries a limited codex run on; the second starts on api, codex's limit remembered.
 	for i, want := range []string{"codex", ""} {
 		res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","mode":"auto"}`)
@@ -492,7 +492,7 @@ func TestRunToolRefusesToContinueALocalRunOnAKey(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","mode":"auto"}`)
 	id, _ := res.StructuredContent.(map[string]any)["run_id"].(string)
 	if rec, err := runlog.Load(id); err != nil || rec.Backend != "api" {
@@ -528,7 +528,7 @@ func TestRunToolRoutesOrRefusesALimitedContinuationAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := limits.NoteAccount("codex", "team-a", limited); err != nil {
+	if err := limits.NoteAccount("codex", "team-a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := func(fresh bool) (mcp.CallResult, error) {

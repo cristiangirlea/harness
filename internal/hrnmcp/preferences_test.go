@@ -177,7 +177,7 @@ func TestBackendsToolStructuresAccountQuotaAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	limited := agent.Result{Status: agent.StatusLimited, LimitResets: until}
-	if err := limits.NoteAccount("claude", "team-a", limited); err != nil {
+	if err := limits.NoteAccount("claude", "team-a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := limits.Note("codex", limited); err != nil {

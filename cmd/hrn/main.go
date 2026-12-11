@@ -443,11 +443,11 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
-		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval)
+		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval, opts.Model)
 		// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
 		pinned := bothOut && followup.RetrievalOn(opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
-			waited, err := waitToStart(parent, meant, routed, !pinned, waits)
+			waited, err := waitToStart(parent, meant, opts.Model, routed, !pinned, waits)
 			if err != nil {
 				return 1, err
 			}
@@ -475,6 +475,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if err := preference.Check(backend); err != nil {
 		return 2, fmt.Errorf("run: %w", err)
 	}
+	plan.Model = opts.Model
 	b, err := plan.BackendFor(backend)
 	if err != nil {
 		return 2, err
@@ -569,7 +570,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	var why string
 	if ctx.Err() == nil {
 		next, why, err = followup.After(rec.ID(), backend, task, res, followup.Waits{Budget: waits, KeepAccount: *account != ""})
-	} else if err := followup.Note(backend, res); err != nil {
+	} else if err := followup.Note(backend, res, task.Model); err != nil {
 		fmt.Fprintln(os.Stderr, "hrn: the limit was not remembered:", err)
 	}
 	if next != nil && next.Waiting != "" {
@@ -615,7 +616,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 			fmt.Fprintln(os.Stderr, "hrn: "+runlog.CloseMessage(err))
 		}
 		// Limited too: remembered, so the next run does not try it first.
-		if err := followup.Note(next.To, res); err != nil {
+		if err := followup.Note(next.To, res, next.Task.Model); err != nil {
 			fmt.Fprintln(os.Stderr, "hrn: the limit was not remembered:", err)
 		}
 		finished(nrec.ID(), res)
@@ -632,11 +633,11 @@ type waitedStart struct {
 }
 
 // waitToStart waits for the soonest remembered reset when a new run cannot start, counting the partner's only when partner is set.
-func waitToStart(parent context.Context, meant, why string, partner bool, waits *followup.Budget) (waitedStart, error) {
+func waitToStart(parent context.Context, meant, model, why string, partner bool, waits *followup.Budget) (waitedStart, error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	def := resolve.DefaultBackendNameIn(runlog.Home())
-	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: partner}, nil, waits, func(r followup.Reset) {
+	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Model: model, Partner: partner}, nil, waits, func(r followup.Reset) {
 		fmt.Fprintf(os.Stderr, "hrn: %s; waiting for %s\n", why, r)
 	})
 	switch {

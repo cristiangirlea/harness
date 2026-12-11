@@ -149,7 +149,7 @@ func TestProtocolAccountLimitAndRemovedPinRejectCodes(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), p); err != nil {
 		t.Fatal(err)
 	}
-	if err := limits.NoteAccount("claude", "team-a", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+	if err := limits.NoteAccount("claude", "team-a", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()

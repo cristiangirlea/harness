@@ -451,7 +451,7 @@ func TestRunCarriesOnOnTheLocalAPIWhenEveryPlanIsLimited(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	code, err := cmdRun([]string{"-b", "codex", "-C", t.TempDir(), "--mode", "auto", "fix", "it"})
 	if code != 0 || err != nil {
 		t.Fatalf("code=%d err=%v: the local carry-on finished", code, err)
@@ -510,7 +510,7 @@ func TestRunRoutesOrRefusesALimitedContinuationAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := limits.NoteAccount("claude", "team-a", limited); err != nil {
+	if err := limits.NoteAccount("claude", "team-a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--continue", rec.ID(), "finish"}
@@ -642,7 +642,7 @@ func TestARetrievalPinnedRunIsRefusedWhenNoWaitCanStartIt(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, a := range []string{"a", "b"} {
-					if err := limits.NoteAccount("codex", a, limited); err != nil {
+					if err := limits.NoteAccount("codex", a, limited, ""); err != nil {
 						t.Fatal(err)
 					}
 				}

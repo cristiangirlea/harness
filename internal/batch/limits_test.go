@@ -192,6 +192,24 @@ func TestAnAttemptMeantForALimitedBackendStartsOnItsPartner(t *testing.T) {
 	}
 }
 
+func TestAnAttemptOnAnotherModelStaysOnItsBackend(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour), LimitModel: "Fable"}
+	if err := limits.Note("claude", limited); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := run(t, Spec{Dir: dir, Backend: "claude", Options: agent.Options{Model: "sonnet"},
+		Tasks: []Task{{ID: "same-backend", Prompt: "p"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "claude" {
+		t.Fatalf("task = %+v, want one claude attempt", tr)
+	}
+	if rec := firstRun(t, tr); rec.Task.Model != "sonnet" {
+		t.Errorf("model = %q, want sonnet", rec.Task.Model)
+	}
+}
+
 func TestARoutedAttemptMovedByALimitDropsTheRoutedChoice(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
@@ -790,7 +808,7 @@ func TestANoSwitchTaskWaitsForItsOwnAccountAndRunsOnIt(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), pref); err != nil {
 		t.Fatal(err)
 	}
-	if err := limits.NoteAccount("codex", "b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(10 * time.Second)}); err != nil {
+	if err := limits.NoteAccount("codex", "b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(10 * time.Second)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
@@ -801,7 +819,8 @@ func TestANoSwitchTaskWaitsForItsOwnAccountAndRunsOnIt(t *testing.T) {
 	// The stub cannot bind an account, so the one asked for is what it reports.
 	var asked []string
 	orig := backendForAccount
-	backendForAccount = func(name, account string) (agent.Backend, error) {
+	backendForAccount = func(plan followup.Plan, name string) (agent.Backend, error) {
+		account := plan.Account
 		asked = append(asked, name+"@"+account)
 		return stub{name, func(context.Context, agent.Task) agent.Result {
 			return agent.Result{Backend: name, Account: account, Status: agent.StatusOK, Final: "finished", Turns: 1}

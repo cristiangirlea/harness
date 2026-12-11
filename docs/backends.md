@@ -560,6 +560,8 @@ the message gives one. Then:
   says why. A `--continue` follows the same rule. `hrn backends` (and the MCP `backends`
   tool) shows each limit it remembers, also for a backend with no partner (agy without
   preferences). A limit can lift early (codex sells credits); deleting the file forgets it.
+  A limit that names a model (such as "hit your Fable limit") holds back only work on that model,
+  and unnamed work only when the limited run named no model.
 - Before a limit is reached, the plan quota that `hrn backends` shows is weighed too. When
   a current 5h or weekly window of claude or codex has less than 10% left, a run, a batch
   attempt, a retry or a `--continue` meant for it starts on its partner, and the run's

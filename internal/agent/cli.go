@@ -182,8 +182,8 @@ func (c *CLIBackend) Run(ctx context.Context, task Task, emit func(Event)) Resul
 	}
 	res := c.run(ctx, task, emit)
 	if c.limits && res.Status == StatusError {
-		if limited, resets := usageLimit(res.Error, time.Now()); limited {
-			res.Status, res.LimitResets = StatusLimited, resets
+		if limited, resets, model := usageLimit(res.Error, time.Now()); limited {
+			res.Status, res.LimitResets, res.LimitModel = StatusLimited, resets, model
 		}
 	}
 	if redact != nil {
@@ -534,7 +534,7 @@ func (c *CLIBackend) run(ctx context.Context, task Task, emit func(Event)) Resul
 	// Prefer stderr, then the stream's error; a stream-set status or usage limit survives the exit.
 	case waitErr != nil:
 		msg := strings.TrimSpace(stderr.String())
-		if limited, _ := usageLimit(res.Error, time.Now()); msg == "" || c.limits && limited {
+		if limited, _, _ := usageLimit(res.Error, time.Now()); msg == "" || c.limits && limited {
 			msg = res.Error
 		}
 		if msg == "" {

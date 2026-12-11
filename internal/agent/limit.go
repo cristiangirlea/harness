@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	limitWords = regexp.MustCompile(`(?i)hit your (?:[\w-]+ )?limit|reached your (?:[\w.-]+ ){1,3}limit|usage limit reached|requires usage credits|limit reached\W+resets`)
+	limitWords = regexp.MustCompile(`(?i)hit your (?:([\w-]+) )?limit|reached your (?:[\w.-]+ ){1,3}limit|usage limit reached|requires usage credits|limit reached\W+resets`)
 	// Context and per-minute limits do not mean a subscription has run out.
 	notPlanWords = regexp.MustCompile(`(?i)context|token|request|\brate\b|per-minute`)
 
@@ -32,19 +32,32 @@ var (
 // MaxLimitWindow bounds plausible subscription reset times.
 const MaxLimitWindow = kernel.MaxLimitWindow
 
-func usageLimit(msg string, now time.Time) (limited bool, resets time.Time) {
+func usageLimit(msg string, now time.Time) (limited bool, resets time.Time, model string) {
 	t, agy := agyLimit(msg, now)
-	if !agy && (!limitWords.MatchString(msg) || notPlanWords.MatchString(limitWords.FindString(msg))) {
-		return false, time.Time{}
-	}
 	if !agy {
+		m := limitWords.FindStringSubmatch(msg)
+		if m == nil || notPlanWords.MatchString(m[0]) {
+			return false, time.Time{}, ""
+		}
+		model = limitedModel(m[1])
 		t = resetTime(msg, now)
 	}
 	// A minute's grace: the CLI works the time out a moment before hrn reads it.
 	if t.Before(now.Add(-time.Minute)) || t.After(now.Add(MaxLimitWindow)) {
-		return true, time.Time{}
+		return true, time.Time{}, model
 	}
-	return true, t
+	return true, t, model
+}
+
+func limitedModel(word string) string {
+	switch strings.ToLower(word) {
+	case "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization":
+		return ""
+	}
+	if strings.ContainsAny(word, "0123456789") {
+		return ""
+	}
+	return word
 }
 
 func agyLimit(msg string, now time.Time) (time.Time, bool) {
