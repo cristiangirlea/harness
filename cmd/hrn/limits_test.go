@@ -21,6 +21,29 @@ import (
 	"github.com/cristiangirlea/harness/internal/tools"
 )
 
+func TestBackendsShowsModelLimits(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	standIn(t)
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	for _, hit := range []struct {
+		model string
+		until time.Time
+	}{{"Fable", reset}, {"Opus", now.Add(-time.Hour)}} {
+		if err := limits.Note("claude", agent.Result{Status: agent.StatusLimited, LimitModel: hit.model, LimitResets: hit.until}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return cmdBackends(nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Fable limit until " + reset.Local().Format("Jan 2 15:04")
+	if got := string(out); !strings.Contains(got, want) || strings.Contains(got, "Opus limit") || strings.Contains(got, "at its usage limit") {
+		t.Errorf("want %q alone in the limit listing, got:\n%s", want, got)
+	}
+}
+
 // scripted is a backend whose answer a test chooses.
 type scripted struct {
 	name string

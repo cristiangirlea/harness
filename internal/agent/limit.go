@@ -50,8 +50,12 @@ func usageLimit(msg string, now time.Time) (limited bool, resets time.Time, mode
 }
 
 func limitedModel(word string) string {
+	if word == "" || word[0] < 'A' || word[0] > 'Z' {
+		return ""
+	}
 	switch strings.ToLower(word) {
-	case "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization":
+	case "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization",
+		"pro", "max", "claude", "codex", "extra-usage", "five-hour", "spend", "credit", "credits", "quota", "subscription", "account":
 		return ""
 	}
 	if strings.ContainsAny(word, "0123456789") {

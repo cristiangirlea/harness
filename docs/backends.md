@@ -558,8 +558,10 @@ the message gives one. Then:
 - The reset time is kept in `~/.hrn/limits.json`. Until it passes, a run, a batch
   attempt or a retry meant for that backend starts on the other one, and its transcript
   says why. A `--continue` follows the same rule. `hrn backends` (and the MCP `backends`
-  tool) shows each limit it remembers, also for a backend with no partner (agy without
-  preferences). A limit can lift early (codex sells credits); deleting the file forgets it.
+  tool) lists active plan and model limits under each backend, including backends with no partner
+  (agy without preferences). The MCP tool reports `model_limits` with the model, reset time
+  (`until`) and account name when present. A limit can lift early (codex sells credits), and
+  deleting the file forgets it.
   A limit that names a model (such as "hit your Fable limit") holds back only work on that model,
   and unnamed work only when the limited run named no model.
 - Before a limit is reached, the plan quota that `hrn backends` shows is weighed too. When

@@ -59,6 +59,52 @@ func TestBackendsToolShowsEnabledAndDefaultPreferences(t *testing.T) {
 	}
 }
 
+func TestBackendsToolShowsModelLimits(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"claude": {{Name: "team-a", Home: t.TempDir()}}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(time.Hour)
+	for _, hit := range []struct {
+		backend, account, model string
+		until                   time.Time
+	}{
+		{"claude", "", "Fable", reset},
+		{"claude", "team-a", "Opus", reset},
+		{"codex", "", "Spark", reset},
+		{"claude", "", "Expired", now.Add(-time.Hour)},
+	} {
+		if err := limits.NoteAccount(hit.backend, hit.account, agent.Result{Status: agent.StatusLimited, LimitModel: hit.model, LimitResets: hit.until}, hit.model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := backendsTool().Handler(t.Context(), mcp.Call{})
+	if err != nil || res.IsError {
+		t.Fatalf("backends: %v, %s", err, res.Content)
+	}
+	data := res.StructuredContent.(map[string]any)
+	for _, entry := range data["backends"].([]map[string]any) {
+		if entry["name"] != "claude" {
+			continue
+		}
+		raw, err := json.Marshal(entry["model_limits"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `[{"model":"Fable","until":"` + reset.Format(time.RFC3339) + `"},{"model":"Opus","until":"` + reset.Format(time.RFC3339) + `","account":"team-a"}]`
+		if string(raw) != want || entry["limited_until"] != nil {
+			t.Errorf("claude limits = %s, plan limit = %v, want %s and no plan limit", raw, entry["limited_until"], want)
+		}
+		if !strings.Contains(res.Content[0].Text, "Fable limit until "+reset.Local().Format("Jan 2 15:04")) {
+			t.Errorf("missing Fable limit in %q", res.Content[0].Text)
+		}
+		return
+	}
+	t.Fatal("missing claude backend")
+}
+
 func TestRunToolOffersNoEnumWhenThePreferenceFileIsMalformed(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	if err := os.WriteFile(filepath.Join(runlog.Home(), "backends.json"), []byte("{not json"), 0o644); err != nil {

@@ -846,6 +846,12 @@ func backendsTool() mcp.Tool {
 					fmt.Fprintf(&b, "  %-9s %s\n", "", s)
 					entry["limited_until"] = limits.Until(name, now)
 				}
+				if modelLimits := limits.ModelLimits(name, now); len(modelLimits) > 0 {
+					for _, limit := range modelLimits {
+						fmt.Fprintf(&b, "  %-9s %s\n", "", limit)
+					}
+					entry["model_limits"] = modelLimits
+				}
 				entry["enabled"] = p.Enabled(name)
 				entry["default"] = name == def
 				list = append(list, entry)

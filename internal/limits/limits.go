@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -77,7 +78,7 @@ func NoteAccount(backend, account string, res kernel.Result, requestedModel stri
 	e := entry{Until: res.LimitResets, Reason: res.Error, Model: res.LimitModel}
 	if e.Model != "" {
 		key += "#" + strings.ToLower(e.Model)
-		e.DefaultModel = requestedModel == ""
+		e.DefaultModel = requestedModel == "" || m[key].DefaultModel
 	}
 	m[key] = e
 	data, err := json.MarshalIndent(m, "", "  ")
@@ -162,6 +163,44 @@ func Status(backend string, now time.Time) string {
 		return ""
 	}
 	return fmt.Sprintf("at its usage limit until %s, as remembered in %s (delete it if the limit has lifted)", when(until), path())
+}
+
+type ModelLimit struct {
+	Model   string    `json:"model"`
+	Until   time.Time `json:"until"`
+	Account string    `json:"account,omitempty"`
+}
+
+func ModelLimits(backend string, now time.Time) []ModelLimit {
+	mu.RLock()
+	m := load()
+	mu.RUnlock()
+	var found []ModelLimit
+	for key, e := range m {
+		if e.Model == "" {
+			continue
+		}
+		scope, _, _ := strings.Cut(key, "#")
+		name, account, _ := strings.Cut(scope, "@")
+		if until := e.validUntil(now); name == backend && !until.IsZero() {
+			found = append(found, ModelLimit{Model: e.Model, Until: until.UTC(), Account: account})
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Account != found[j].Account {
+			return found[i].Account < found[j].Account
+		}
+		return found[i].Model < found[j].Model
+	})
+	return found
+}
+
+func (l ModelLimit) String() string {
+	line := l.Model + " limit until " + when(l.Until)
+	if l.Account != "" {
+		return l.Account + ": " + line
+	}
+	return line
 }
 
 func when(t time.Time) string { return t.Local().Format("Jan 2 15:04") }

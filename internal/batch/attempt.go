@@ -374,13 +374,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				continue
 			}
 		}
-		model := opts.Model
-		switch {
-		case plan.switchedFrom != "" && plan.switchedFrom != name:
-			model = ""
-		case name != plan.chosenFor:
-			model, _, _ = resolve.Fallback(plan.firstRoute, name, runlog.Home())
-		}
+		model, _, _ := plan.modelFor(name, opts)
 		if !opts.NoSwitch && atReset == nil && retryOn == nil {
 			keep := ""
 			if retrievalOn(opts) {
@@ -416,7 +410,8 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				return taskEnd{StatusFail, "limited: " + s.tr.Error}
 			}
 			if pick != name {
-				plan.switchedFrom, name, model = name, pick, ""
+				plan.switchedFrom, name = name, pick
+				model, _, _ = plan.modelFor(name, opts)
 				plan.freshAccount = false
 				s.decide(flow.StatusOK, why)
 				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: why})
@@ -897,6 +892,17 @@ type attemptOutcome struct {
 	noWork       bool   // the agent moved no commit and left the tree clean, so a replay loses nothing
 }
 
+func (plan attemptPlan) modelFor(backend string, opts agent.Options) (string, string, *runlog.RoutedBy) {
+	model := opts.Model
+	if plan.switchedFrom != "" && plan.switchedFrom != backend {
+		model = ""
+	}
+	if backend != plan.chosenFor {
+		return resolve.Fallback(plan.firstRoute, backend, runlog.Home())
+	}
+	return model, opts.Effort, plan.routedBy
+}
+
 // runAttempt's returned error aborts the whole task; a failed run or gate is reported in the outcome instead.
 func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task, plan attemptPlan, expect *regexp.Regexp, guard protection, gates []string, fw *flow.Writer, notify func(Event), report func(Attempt), noTurnDefault bool) (attemptOutcome, error) {
 	task.Prompt = plan.prompt
@@ -912,12 +918,7 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 		}
 	}()
 	task.ChildEnv = env
-	if plan.switchedFrom != "" && plan.switchedFrom != b.Name() {
-		task.Model = "" // the model named for the other backend means nothing here
-	}
-	if b.Name() != plan.chosenFor {
-		task.Model, task.Effort, plan.routedBy = resolve.Fallback(plan.firstRoute, b.Name(), runlog.Home())
-	}
+	task.Model, task.Effort, plan.routedBy = plan.modelFor(b.Name(), task.Options)
 
 	turnDefault := !noTurnDefault && resolve.ApplyTurnDefault(&task, b.Name())
 	route := ""

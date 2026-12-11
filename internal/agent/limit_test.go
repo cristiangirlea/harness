@@ -7,13 +7,14 @@ import (
 
 func TestUsageLimitModelScope(t *testing.T) {
 	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.Local)
-	for _, word := range []string{"Fable", "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization", "5-hour", ""} {
+	for _, word := range []string{"Fable", "Opus", "fable", "opus", "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization", "5-hour", "",
+		"Pro", "Max", "Claude", "Codex", "Extra-Usage", "Five-Hour", "Spend", "Credit", "Credits", "Quota", "Subscription", "Account"} {
 		name := word
 		if word != "" {
 			word += " "
 		}
 		want := ""
-		if name == "Fable" {
+		if name == "Fable" || name == "Opus" {
 			want = name
 		}
 		limited, reset, model := usageLimit("You've hit your "+word+"limit · resets Dec 13, 12pm", now)

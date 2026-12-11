@@ -81,6 +81,26 @@ func TestAccountChoice(t *testing.T) {
 	}
 }
 
+func TestAccountChoiceUsesTheRequestedModel(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	now := time.Now()
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"claude": {
+		{Name: "a", Home: t.TempDir()}, {Name: "b", Home: t.TempDir()},
+	}}}
+	limited := agent.Result{Status: agent.StatusLimited, LimitModel: "Fable", LimitResets: now.Add(time.Hour)}
+	if err := limits.NoteAccount("claude", "a", limited, "claude-fable-5-2"); err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]string{"claude-fable-5-2": "b", "opus": "a", "": "a"} {
+		if got, configured, why := chooseAccount(p, "claude", "", model, now, nil); !configured || got.Name != want {
+			t.Errorf("model %q chose %q, configured %t (%s), want %q", model, got.Name, configured, why, want)
+		}
+		if why := backendOut(p, "claude", model, now, nil); why != "" {
+			t.Errorf("model %q still has an account: %s", model, why)
+		}
+	}
+}
+
 func TestAccountContinuationAndCarryOn(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t, true, true)

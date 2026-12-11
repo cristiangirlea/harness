@@ -844,6 +844,9 @@ func cmdBackends(args []string) error {
 		} else if s := limits.Status(name, now); s != "" {
 			fmt.Printf("    %-9s %s\n", "", s)
 		}
+		for _, limit := range limits.ModelLimits(name, now) {
+			fmt.Printf("    %-9s %s\n", "", limit)
+		}
 	}
 	for _, line := range layers.OrganisationLines() {
 		fmt.Println(line)
