@@ -487,6 +487,72 @@ func TestHTTPAnIdleSessionExpires(t *testing.T) {
 	}
 }
 
+func TestHTTPKeepsSessionsWithRunningCalls(t *testing.T) {
+	for _, name := range []string{"sweep", "same client", "eviction"} {
+		t.Run(name, func(t *testing.T) {
+			setFor(t, &httpSessionIdle, time.Minute)
+			setFor(t, &maxHTTPSessions, 2)
+			started, release := make(chan struct{}), make(chan struct{})
+			srv := NewServer(Implementation{Name: "slow", Version: "1"}, "")
+			srv.AddTool(Tool{Name: "hold", Handler: func(ctx context.Context, _ Call) (CallResult, error) {
+				close(started)
+				select {
+				case <-release:
+					return CallResult{Content: []Content{TextContent("done")}}, ctx.Err()
+				case <-ctx.Done():
+					return CallResult{}, ctx.Err()
+				}
+			}})
+			p := newHTTPPeer(t, srv)
+			id := p.initialize(`{}`)
+			var idle string
+			age := 2 * httpSessionIdle
+			if name == "eviction" {
+				idle = p.initialize(`{}`)
+				age = httpSessionIdle / 2
+			}
+			resp := p.post(id, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold"}}`)
+			defer resp.Body.Close()
+			waitFor(t, started, "the tool did not start")
+			p.h.mu.Lock()
+			sess := p.h.sessions[id]
+			sess.mu.Lock()
+			sess.used = time.Now().Add(-age)
+			sess.mu.Unlock()
+			p.h.mu.Unlock()
+
+			if name != "same client" {
+				p.initialize(`{}`)
+			}
+			complete := func() {
+				close(release)
+				if msgs := readEvents(t, resp); len(msgs) != 1 || !strings.Contains(string(msgs[0].Result), "done") {
+					t.Fatalf("running call did not complete successfully: %+v", msgs)
+				}
+			}
+			if name == "sweep" {
+				complete()
+			}
+			ping := `{"jsonrpc":"2.0","id":3,"method":"ping"}`
+			r := p.post(id, ping)
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("ping after %s: status %d, want 200", name, r.StatusCode)
+			}
+			if idle != "" {
+				r := p.post(idle, ping)
+				r.Body.Close()
+				if r.StatusCode != http.StatusNotFound {
+					t.Errorf("idle session at capacity: status %d, want 404", r.StatusCode)
+				}
+			}
+			if name != "sweep" {
+				complete()
+			}
+		})
+	}
+}
+
 func TestHTTPEndingASessionStopsItsCalls(t *testing.T) {
 	for name, end := range map[string]func(t *testing.T, p *httpPeer, id string){
 		"delete": func(t *testing.T, p *httpPeer, id string) {
