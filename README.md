@@ -77,10 +77,15 @@ Updating an existing install is `hrn update`; see [hrn update](docs/commands.md#
   same backend, or hand it to another.
 - **Watch progress.** A built-in local dashboard shows runs, batches and tool calls as they happen.
 - **Split work across agents.** Run a batch in separate git worktrees, with build and test gates
-  and retries.
+  and retries. A batch can [plan first](docs/batches.md#a-plan-stage): one backend writes each
+  task's requirements and tests, and the task's backend implements against them.
+- **Stay within your plans.** When a run hits a plan's usage limit, or claude or codex has under
+  10% of a usage window left, hrn starts or carries the run on with a ready partner backend
+  ([usage limits](docs/backends.md#when-a-plans-usage-limit-is-reached)).
 - **Compare results.** Evaluate backends and models against the same tasks and checks.
 - **Connect through MCP.** Give the API loop any stdio MCP server's tools, or expose hrn itself
-  as an MCP server so another agent can delegate work to it.
+  as an MCP server so another agent can delegate work to it. One `hrn mcp --http` process on
+  loopback can [serve every session](docs/mcp.md#one-server-for-every-session---http) on a machine.
 
 The Go code uses only the standard library. Agent CLIs are optional external programs: install
 the ones you want.
@@ -100,6 +105,14 @@ in each condition. Retrieval cut median model tokens per run by 44%. On the 12 r
 retrieval supplied no guide to the answer, the median increase over the paired run without
 retrieval was about 7%. [Pilot results](docs/retrieval-pilot-report.md)
 
+## Status
+
+The latest release is [v0.2.0](https://github.com/cristiangirlea/harness/releases/tag/v0.2.0)
+(2026-11-26). Among the changes merged since then, listed under *Unreleased* in the
+[changelog](CHANGELOG.md): the batch plan stage, the shared MCP server over HTTP, and a sooner
+move to a partner backend, at under 10% of a usage window (was 5%). Open work is in
+[the issues](https://github.com/cristiangirlea/harness/issues) and [PLAN.md](PLAN.md).
+
 ## Where it fits
 
 hrn runs the coding agent and records its work in AdaNext. The technical brief walks through
@@ -109,11 +122,11 @@ through review and recovery, and pages 14–18 cover the 60-run retrieval pilot.
 
 | Repository | How it relates to hrn | Status |
 |---|---|---|
-| [hrn-evals](https://github.com/cristiangirlea/hrn-evals) | The eval suites hrn runs. Each suite is an `hrn eval` spec, and the diff between two runs is how a regression shows up. | In use |
+| [hrn-evals](https://github.com/cristiangirlea/hrn-evals) | The eval suites hrn runs. Each suite is an `hrn eval` spec, and the diff between two runs is how a regression shows up. | In use, v0.1.0 |
 | [harness](https://github.com/cristiangirlea/harness) (this repo) | The engine: runs, records, batches, evals, the dashboard. | In use |
-| [adanext-exec](https://github.com/cristiangirlea/adanext-exec) | A planned gate every agent shell command goes through: policy, limits, and an audit log. Its README names hrn as a first user. | Being designed |
-| [adanext-map](https://github.com/cristiangirlea/adanext-map) | A planned code map for agents. Its README says hrn will hand the map to every backend it runs. | Being built |
-| [AdaNext OS](https://github.com/cristiangirlea/adanext-os) | The desktop workspace that runs an agent on a feature branch and brings back verified changes. | Early |
+| [adanext-exec](https://github.com/cristiangirlea/adanext-exec) | The gate agent shell commands go through: policy, limits, process-tree control and an audit log. With the [command gate](docs/permissions.md#the-command-gate) on, hrn runs the api, claude and codex backends' commands, and batch gates, through it. | In use, v0.1.0 |
+| [adanext-map](https://github.com/cristiangirlea/adanext-map) | A code map for agents: exact symbols from SCIP indexes and a ranked repo map, as a CLI and MCP tools. hrn's `--mcp` can load it today; its README says hrn will hand the map to every backend it runs. | Slices 1–5 built, no release yet |
+| [AdaNext OS](https://github.com/cristiangirlea/adanext-os) | The desktop workspace that runs an agent on a feature branch and brings back checked changes for review. | Developer preview, v0.1.0 |
 
 ## Choose your next step
 
@@ -153,7 +166,8 @@ vulnerability are in [SECURITY.md](SECURITY.md).
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for source builds, checks, the repository layout and
-releases. [PLAN.md](PLAN.md) records the work queue and past decisions.
+releases. [PLAN.md](PLAN.md) records the work queue and past decisions, and
+[CHANGELOG.md](CHANGELOG.md) what changed in each release.
 
 ## License
 
