@@ -57,6 +57,10 @@ hrn       -> result                (always the last line after accepted; then ex
   one. A supervisor identifies the binary by its hash, not by this field alone.
 - The worker's backend preference marks disabled backends unavailable, with a reason in `detail`.
   If the preference cannot be loaded, all backends are unavailable.
+- With a [local api](backends.md#a-local-model-as-the-last-partner) opted in, `api` is reported
+  as `hrn backends` reports it: the local endpoint, or why it is not used. A start with `api` then
+  runs on that endpoint, as `hrn run -b api` does. `--worker` keeps its loopback
+  `ANTHROPIC_BASE_URL` and reports `api` from the environment.
 - `modes` lists the modes the backend accepts in exec. `ask` is never listed in v1: nothing can
   answer an approval yet.
 - `efforts` is empty for a backend that cannot apply a reasoning effort.
@@ -133,7 +137,8 @@ value sets the limit. When the default is applied, an `info` event announces it.
 A rejected start creates no run record. Codes: `bad_request` (malformed line, missing or unknown
 field, bad attempt id or bad model id), `unsupported` (a mode, effort or option the backend cannot
 honour, or a backend disabled by the worker's preference), `unavailable` (the backend's CLI or
-credentials are not found, or every eligible account of the backend is at its usage limit), `storage` (the run record could not be created or the worker's backend
+credentials are not found, every eligible account of the backend is at its usage limit, or the
+opted-in local api is not used because `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set), `storage` (the run record could not be created or the worker's backend
 preference could not be loaded). Preference failure messages do not disclose local paths. The
 preference is checked again for the resolved backend at start. hrn exits 2 after `rejected`.
 

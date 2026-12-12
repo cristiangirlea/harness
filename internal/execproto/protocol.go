@@ -77,7 +77,7 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w := &writer{out: out, now: now, cancel: cancel}
-	if !w.write("hello", hello()) {
+	if !w.write("hello", hello(worker)) {
 		return 1
 	}
 
@@ -263,7 +263,8 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 		b, err = nonWorkerBackend(b, preferences, plan)
 		if err != nil {
 			var limited followup.AccountLimitError
-			if errors.As(err, &limited) {
+			var local followup.LocalAPIError
+			if errors.As(err, &limited) || errors.As(err, &local) {
 				return w.reject(req.AttemptID, "unavailable", err.Error())
 			}
 			return w.reject(req.AttemptID, "bad_request", err.Error())
@@ -724,7 +725,7 @@ type protocolError struct {
 	Message string `json:"message"`
 }
 
-func hello() map[string]any {
+func hello(worker bool) map[string]any {
 	backends := make([]any, 0)
 	preferences, prefErr := resolve.BackendPreferences(runlog.Home())
 	for _, name := range agent.Names() {
@@ -737,7 +738,12 @@ func hello() map[string]any {
 			detail = "backend disabled by worker preference"
 		} else {
 			var err error
-			detail, err = b.Detect()
+			// A worker runs on its loopback base URL, never on the local api opt-in.
+			if worker {
+				detail, err = b.Detect()
+			} else {
+				detail, err = followup.Detect(name)
+			}
 			available = err == nil
 			if err != nil {
 				detail = err.Error()
@@ -766,14 +772,10 @@ func hello() map[string]any {
 }
 
 func nonWorkerBackend(b agent.Backend, p prefs.Prefs, plan followup.Plan) (agent.Backend, error) {
-	switch backend := b.(type) {
-	case *agent.APIBackend:
-		if p.Metered() && p.BillingMaxCostUSD > 0 {
-			capped := *backend
-			capped.CostCeilingUSD = p.BillingMaxCostUSD
-			return &capped, nil
-		}
-	case *agent.CLIBackend:
+	if b.Name() == "api" {
+		return followup.ConfigureAPI(b, p)
+	}
+	if backend, ok := b.(*agent.CLIBackend); ok {
 		return plan.ConfigureCLI(backend, p)
 	}
 	return b, nil

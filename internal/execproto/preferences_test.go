@@ -28,7 +28,7 @@ func TestProtocolAppliesMeteredAPICeiling(t *testing.T) {
 	t.Cleanup(server.Close)
 	home := t.TempDir()
 	t.Setenv("HRN_HOME", home)
-	if err := prefs.Save(home, prefs.Prefs{EnabledNames: []string{"api"}, Billing: "metered", BillingMaxCostUSD: 0.000001, LocalAPI: "http://127.0.0.1:1"}); err != nil {
+	if err := prefs.Save(home, prefs.Prefs{EnabledNames: []string{"api"}, Billing: "metered", BillingMaxCostUSD: 0.000001}); err != nil {
 		t.Fatal(err)
 	}
 	original, err := agent.Get("api")

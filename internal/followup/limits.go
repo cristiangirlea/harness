@@ -236,6 +236,11 @@ func MeteredEnv(backend string) []string { return slices.Clone(metered[backend])
 // apiKeys would bill per token whatever the endpoint; only their names are reported.
 var apiKeys = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
 
+// LocalAPIError says why an opted-in local api endpoint is kept out.
+type LocalAPIError string
+
+func (e LocalAPIError) Error() string { return string(e) }
+
 // LocalAPI returns the opted-in local api endpoint, or why an opted-in one is kept out; both are empty without the opt-in.
 func LocalAPI() (string, error) {
 	p, err := resolve.BackendPreferences(runlog.Home())
@@ -250,11 +255,11 @@ func localAPI(p prefs.Prefs) (string, error) {
 		return "", nil
 	}
 	if !p.Enabled("api") {
-		return "", errors.New("local api: not used while api is disabled")
+		return "", LocalAPIError("local api: not used while api is disabled")
 	}
 	for _, name := range apiKeys {
 		if os.Getenv(name) != "" {
-			return "", fmt.Errorf("local api: not used while %s is set, since api would bill per token; unset it, or drop --local-api", name)
+			return "", LocalAPIError(fmt.Sprintf("local api: not used while %s is set, since api would bill per token; unset it, or drop --local-api", name))
 		}
 	}
 	return p.LocalAPI, nil
@@ -295,6 +300,11 @@ func backendFor(name string, plan Plan, spent Spent) (agent.Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("local api: %w", err)
 	}
+	return ConfigureAPI(b, p)
+}
+
+// ConfigureAPI applies the local api opt-in, or else the metered cost ceiling, to a copy of the api backend.
+func ConfigureAPI(b agent.Backend, p prefs.Prefs) (agent.Backend, error) {
 	// Refused rather than run on the key: a continuation inherits api without asking.
 	url, err := localAPI(p)
 	if err != nil {
