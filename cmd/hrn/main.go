@@ -3,7 +3,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -370,11 +369,26 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	// Resolve replacement before continuation planning; the requested model belongs to the original backend.
 	var routed string
 	plan := followup.Plan{Account: *account}
+	// One bound for the wait before the start and the wait after a limited result together.
+	waits := followup.NewBudget(time.Duration(opts.WaitLimit))
 	if *continueID != "" {
 		req := followup.Request{RunID: *continueID, Backend: backend, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
-		chosen, reason, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
+		chosen, reason, scope, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
 		if err != nil {
 			return 2, err
+		}
+		if scope.Backend != "" {
+			if err := agent.ValidateOptions(agent.Options{WaitLimit: opts.WaitLimit}); err != nil {
+				return 2, err
+			}
+			waited, err := waitToStart(parent, scope, reason, waits)
+			if err != nil {
+				return 1, err
+			}
+			if !waited.ok {
+				return 2, fmt.Errorf("run: %s; not started: a --wait-limit past the reset waits for it", waited.note)
+			}
+			reason = waited.note
 		}
 		if chosen != backend {
 			opts.Model = ""
@@ -438,8 +452,6 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if *continueID != "" {
 		routeNote = agent.ContinuationNote(*continueID, routed)
 	}
-	// One bound for the wait before the start and the wait after a limited result together.
-	waits := followup.NewBudget(time.Duration(opts.WaitLimit))
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
@@ -447,7 +459,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 		// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
 		pinned := bothOut && followup.RetrievalOn(opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
-			waited, err := waitToStart(parent, meant, opts.Model, routed, !pinned, waits)
+			waited, err := waitToStart(parent, followup.WaitScope{Backend: meant, Model: opts.Model, Partner: !pinned}, routed, waits)
 			if err != nil {
 				return 1, err
 			}
@@ -632,18 +644,21 @@ type waitedStart struct {
 	backend, note string
 }
 
-// waitToStart waits for the soonest remembered reset when a new run cannot start, counting the partner's only when partner is set.
-func waitToStart(parent context.Context, meant, model, why string, partner bool, waits *followup.Budget) (waitedStart, error) {
+// waitToStart uses the same reset scope and budget as the caller's limit decision.
+func waitToStart(parent context.Context, scope followup.WaitScope, why string, waits *followup.Budget) (waitedStart, error) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	def := resolve.DefaultBackendNameIn(runlog.Home())
-	r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Model: model, Partner: partner}, nil, waits, func(r followup.Reset) {
+	meant := scope.Backend
+	if meant == "" {
+		scope.Backend = resolve.DefaultBackendNameIn(runlog.Home())
+	}
+	r, err := followup.WaitFor(ctx, scope, nil, waits, func(r followup.Reset) {
 		fmt.Fprintf(os.Stderr, "hrn: %s; waiting for %s\n", why, r)
 	})
 	switch {
 	case err == nil:
 		b := r.Backend
-		if meant == "" && b == def {
+		if meant == "" && b == scope.Backend {
 			b = "" // still the default, not a switch
 		}
 		return waitedStart{true, b, fmt.Sprintf("%s; waited for %s", why, r)}, nil

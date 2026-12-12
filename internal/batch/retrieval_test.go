@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
+	"github.com/cristiangirlea/harness/internal/followup"
 	"github.com/cristiangirlea/harness/internal/limits"
 	"github.com/cristiangirlea/harness/internal/retrieval"
 	"github.com/cristiangirlea/harness/internal/runlog"
@@ -155,9 +156,10 @@ func TestRetrievalBatchRetryAfterAFailedRequiredRetrievalSearchesAfresh(t *testi
 	}
 }
 
-func TestRetrievalBatchSkipsTheSwitchAtAUsageLimit(t *testing.T) {
+func TestRetrievalBatchStopsAtAUsageLimitWithoutAWait(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
 	retrievalServer(t, nil)
 	opts := agent.Options{Model: "fixture", Retrieval: "required", RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
 	res, _ := run(t, Spec{Dir: dir, Backend: "codex", Options: opts, RetryK: 2, Retry: []string{"codex"}, Tasks: []Task{{ID: "pinned", Prompt: "write both halves"}}})
@@ -168,14 +170,38 @@ func TestRetrievalBatchSkipsTheSwitchAtAUsageLimit(t *testing.T) {
 	if len(tr.Candidates) != 0 {
 		t.Fatalf("unexpected candidates: %+v", tr.Candidates)
 	}
-	if !strings.Contains(tr.Error, "switch to claude skipped") || !strings.Contains(tr.Error, "retrieval pin is bound to codex") {
+	if !strings.Contains(tr.Error, "codex reached its usage limit") || !strings.Contains(tr.Error, "to keep its retrieval pin") {
 		t.Fatalf("reason = %q", tr.Error)
 	}
 }
 
-func TestRetrievalBatchSkipsTheSwitchFromABackendAlreadyLimited(t *testing.T) {
+func TestRetrievalBatchNoSwitchRunsTheNextRetryAfterAUsageLimit(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
+	retrievalServer(t, nil)
+	calls := 0
+	agent.Register(stub{"codex", func(_ context.Context, _ agent.Task) agent.Result {
+		calls++
+		if calls == 1 {
+			return agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
+		}
+		return agent.Result{Backend: "codex", Status: agent.StatusOK, Final: "finished"}
+	}})
+	opts := agent.Options{NoSwitch: true, Model: "fixture", Retrieval: "required",
+		RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
+	res, _ := run(t, Spec{Dir: dir, Backend: "codex", Options: opts, Retry: []string{"codex"},
+		Tasks: []Task{{ID: "pinned", Prompt: "answer"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 2 || calls != 2 || tr.Attempts[0].Result.Status != agent.StatusLimited {
+		t.Fatalf("status=%s attempts=%d calls=%d error=%q, want a limited attempt followed by a successful retry", tr.Status, len(tr.Attempts), calls, tr.Error)
+	}
+}
+
+func TestRetrievalBatchSkipsARetryOnItsLimitedBackend(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
 	retrievalServer(t, nil)
 	claude, err := agent.Get("claude")
 	if err != nil {
@@ -189,14 +215,15 @@ func TestRetrievalBatchSkipsTheSwitchFromABackendAlreadyLimited(t *testing.T) {
 	opts := agent.Options{Model: "fixture", Retrieval: "required", RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
 	res, _ := run(t, Spec{Dir: dir, Backend: "claude", Options: opts, Retry: []string{"claude"}, Tasks: []Task{{ID: "pinned", Prompt: "answer", Expect: "^done$"}}})
 	tr := res.Tasks[0]
-	if tr.Status != StatusFail || len(tr.Attempts) != 1 || !strings.Contains(tr.Error, "switch to codex skipped") || !strings.Contains(tr.Error, "retrieval pin is bound to claude") {
+	if tr.Status != StatusFail || len(tr.Attempts) != 1 || !strings.Contains(tr.Error, "claude is at its usage limit") || !strings.Contains(tr.Error, "to keep its retrieval pin") {
 		t.Fatalf("task = %+v", tr)
 	}
 }
 
-func TestRetrievalBatchSkipsTheSwitchBeforeTheFirstAttempt(t *testing.T) {
+func TestRetrievalBatchSkipsItsLimitedBackendBeforeTheFirstAttempt(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
+	t.Setenv("HRN_SERVER_URL", "")
 	retrievalServer(t, nil)
 	if err := limits.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
@@ -217,8 +244,49 @@ func TestRetrievalBatchSkipsTheSwitchBeforeTheFirstAttempt(t *testing.T) {
 	if tr.Status != StatusFail || len(tr.Attempts) != 0 || calls != 0 {
 		t.Fatalf("task = %+v, codex calls = %d", tr, calls)
 	}
-	if !strings.Contains(tr.Error, "switch to codex skipped") || !strings.Contains(tr.Error, "bound to claude") {
+	if !strings.Contains(tr.Error, "claude is at its usage limit") || !strings.Contains(tr.Error, "to keep its retrieval pin") {
 		t.Fatalf("reason = %q", tr.Error)
+	}
+}
+
+func TestRetrievalBatchWaitsForItsOwnUsageLimit(t *testing.T) {
+	for _, limitedResult := range []bool{false, true} {
+		t.Run(fmt.Sprintf("limited result %t", limitedResult), func(t *testing.T) {
+			dir := initRepo(t)
+			standIn(t)
+			t.Setenv("HRN_SERVER_URL", "")
+			retrievalServer(t, nil)
+			slept := fakeWait(t)
+			limited := agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(50 * time.Second)}
+			if !limitedResult {
+				if err := limits.Note("codex", limited); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantAttempts := 1
+			if limitedResult {
+				wantAttempts++
+			}
+			calls := 0
+			agent.Register(stub{"codex", func(_ context.Context, task agent.Task) agent.Result {
+				calls++
+				if limitedResult && calls == 1 {
+					return limited
+				}
+				return agent.Result{Backend: "codex", Status: agent.StatusOK, Final: "finished"}
+			}})
+			opts := agent.Options{Model: "fixture", WaitLimit: agent.Duration(2 * time.Minute), Retrieval: "required",
+				RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
+			res, events := run(t, Spec{Dir: dir, Backend: "codex", Options: opts, Tasks: []Task{{ID: "pinned", Prompt: "answer"}}})
+			tr := res.Tasks[0]
+			if tr.Status != StatusPass || len(tr.Attempts) != wantAttempts || calls != wantAttempts ||
+				len(*slept) != 1 || (*slept)[0] < 50*time.Second+followup.WaitMargin-10*time.Second {
+				t.Fatalf("task=%+v calls=%d slept=%v, want codex to run after its reset", tr, calls, *slept)
+			}
+			if info := eventTexts(events, "info"); !strings.Contains(info, "waiting for codex's usage limit") {
+				t.Errorf("info events = %q, want the wait for codex", info)
+			}
+		})
 	}
 }
 

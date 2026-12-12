@@ -250,11 +250,31 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			// Mirrors hrn run: limit routing first, then the earlier run's mode and purpose unless named.
 			var routed string
 			plan := followup.Plan{Account: args.Account}
+			// One bound for the wait before the start and the wait after a limited result together.
+			waits := followup.NewBudget(time.Duration(args.WaitLimit))
 			if args.ContinueRunID != "" {
 				req := followup.Request{RunID: args.ContinueRunID, Backend: args.Backend, Account: args.Account, Dir: args.Dir, Model: args.Model, Retrieval: args.Retrieval, RetrievalRevision: args.RetrievalRevision, RetrievalTenant: args.RetrievalTenant, RetrievalProject: args.RetrievalProject, RetrievalVersion: args.RetrievalVersion, RetrievalRefresh: args.RetrievalRefresh, Fresh: args.Fresh != nil && *args.Fresh, Resume: args.Fresh != nil && !*args.Fresh}
-				chosen, reason, err := followup.ChooseContinuation(req, args.NoSwitch, "fresh")
+				chosen, reason, scope, err := followup.ChooseContinuation(req, args.NoSwitch, "fresh")
 				if err != nil {
 					return mcp.CallResult{}, err
+				}
+				if scope.Backend != "" {
+					if err := agent.ValidateOptions(agent.Options{WaitLimit: args.WaitLimit}); err != nil {
+						return text(err.Error(), nil, true), nil
+					}
+					r, err := followup.WaitFor(ctx, scope, nil, waits, func(r followup.Reset) {
+						call.Progress(printableNote(reason+"; waiting for "+r.String(), 400))
+					})
+					switch {
+					case err == nil:
+						reason += "; waited for " + r.String()
+					case ctx.Err() != nil:
+						return text("run: canceled while waiting for a usage limit to reset", nil, true), nil
+					case errors.Is(err, followup.ErrChanged):
+						return text("run: "+err.Error(), nil, true), nil
+					default:
+						return text("run: "+reason+"; not waiting: "+err.Error()+"; not started: a wait_limit past the reset waits for it", nil, true), nil
+					}
 				}
 				if chosen != args.Backend {
 					req.Model = ""
@@ -297,8 +317,6 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if args.ContinueRunID != "" {
 				routeNote = agent.ContinuationNote(args.ContinueRunID, routed)
 			}
-			// One bound for the wait before the start and the wait after a limited result together.
-			waits := followup.NewBudget(time.Duration(args.WaitLimit))
 			if !args.NoSwitch && args.Account == "" && args.ContinueRunID == "" {
 				meant := args.Backend
 				var bothOut bool

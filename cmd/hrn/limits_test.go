@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/followup"
 	"github.com/cristiangirlea/harness/internal/limits"
 	"github.com/cristiangirlea/harness/internal/prefs"
+	"github.com/cristiangirlea/harness/internal/retrieval"
 	"github.com/cristiangirlea/harness/internal/runlog"
 	"github.com/cristiangirlea/harness/internal/tools"
 )
@@ -269,6 +271,97 @@ func TestNoSwitchKeepsTheRunOnItsBackend(t *testing.T) {
 	}
 	if recs, _ := runlog.List(5); len(recs) != 1 || recs[0].Backend != "codex" {
 		t.Errorf("runs = %+v, want only the codex one", recs)
+	}
+}
+
+type forkingScripted struct{ scripted }
+
+func (forkingScripted) ForksSessions() bool { return true }
+
+func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, wait string
+		noSwitch   bool
+		guarded    bool
+	}{
+		{name: "without a budget", wait: "0s"},
+		{name: "short budget", wait: "1m"},
+		{name: "reset within budget", wait: "2m"},
+		{name: "no-switch", wait: "2m", noSwitch: true},
+		{name: "guarded", wait: "2m", guarded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HRN_HOME", t.TempDir())
+			t.Setenv("HRN_SERVER_URL", "")
+			t.Setenv(tools.GuardedVar, "")
+			standIn(t)
+			slept := fakeWait(t)
+			agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
+				if task.ForkSession != "saved" {
+					t.Errorf("forked session %q, want saved", task.ForkSession)
+				}
+				return agent.Result{Status: agent.StatusOK, Final: "finished"}
+			}}})
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Close(agent.Result{Backend: "codex", Status: agent.StatusOK, Session: "saved",
+				Retrieval: &retrieval.Record{Mode: "optional", Packet: &retrieval.Packet{VersionID: "v-1"},
+					Scope: retrieval.Scope{Backend: "codex", Model: "m-1", TenantID: "t", ProjectID: "p", Revision: strings.Repeat("a", 40)}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := limits.Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(50 * time.Second)}); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--continue", first.ID(), "--resume", "--mode", "auto", "--wait-limit", tc.wait}
+			if tc.noSwitch {
+				args = append(args, "--no-switch")
+			}
+			if tc.guarded {
+				t.Setenv(tools.GuardedVar, "1")
+			}
+			code, err := cmdRun(append(args, "go on"))
+			recs, listErr := runlog.List(5)
+			if listErr != nil {
+				t.Fatal(listErr)
+			}
+			if tc.guarded {
+				if code != 2 || !errors.Is(err, agent.ErrGuardedWait) || len(*slept) != 0 || len(recs) != 1 {
+					t.Fatalf("code=%d err=%v slept=%v runs=%d, want ErrGuardedWait before starting or sleeping", code, err, *slept, len(recs))
+				}
+				return
+			}
+			if tc.wait != "2m" {
+				if code != 2 || err == nil || !strings.Contains(err.Error(), "retrieval pin") ||
+					!strings.Contains(err.Error(), "usage limit") || !strings.Contains(err.Error(), "not started") ||
+					len(*slept) != 0 || len(recs) != 1 {
+					t.Fatalf("code=%d err=%v slept=%v runs=%d, want a refusal naming the pin and limit", code, err, *slept, len(recs))
+				}
+				return
+			}
+			if code != 0 || err != nil || len(recs) != 2 {
+				t.Fatalf("code=%d err=%v runs=%d, want codex to continue", code, err, len(recs))
+			}
+			follow := recs[0]
+			if follow.ID == first.ID() {
+				follow = recs[1]
+			}
+			if follow.Backend != "codex" || follow.Continues != first.ID() {
+				t.Fatalf("follow-up on %s continuing %q, want codex continuing %s", follow.Backend, follow.Continues, first.ID())
+			}
+			if tc.noSwitch {
+				if len(*slept) != 0 {
+					t.Fatalf("--no-switch slept %v before continuing", *slept)
+				}
+			} else if len(*slept) != 1 || (*slept)[0] < 75*time.Second || !strings.Contains(follow.RouteNote, "waited for codex") {
+				t.Fatalf("slept=%v route note=%q, want codex to continue after its reset", *slept, follow.RouteNote)
+			}
+		})
 	}
 }
 

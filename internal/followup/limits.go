@@ -449,10 +449,19 @@ func Pick(backend, model string, now time.Time, spent Spent) (pick, why string, 
 	return PickKeeping(backend, model, now, spent, "")
 }
 
-// PickKeeping is Pick for work that a nearly spent plan must not move; keep says why, and "" allows the move.
+const retrievalKeep = "to keep its retrieval pin"
+
+func limitKeeping(backend, gone, keep string) string {
+	return gone + "; staying on " + backend + " " + keep
+}
+
+// PickKeeping keeps work on its backend when keep explains why a move is forbidden.
 func PickKeeping(backend, model string, now time.Time, spent Spent, keep string) (pick, why string, bothOut bool) {
 	p, _ := resolve.BackendPreferences(runlog.Home())
 	if gone := backendOut(p, backend, model, now, spent); gone != "" {
+		if keep != "" {
+			return backend, limitKeeping(backend, gone, keep), true
+		}
 		return pickPartner(p, backend, gone, now, spent)
 	}
 	low := quotaLow(p, backend, now)
@@ -526,12 +535,11 @@ func pickPartner(p prefs.Prefs, backend, gone string, now time.Time, spent Spent
 
 // Choose returns backend as typed (even empty) unless a limit moves it; a continued run is planned after.
 func Choose(backend, continueID string) (string, string) {
-	pick, why, _ := ChooseContinuation(Request{Backend: backend, RunID: continueID}, false, "")
+	pick, why, _, _ := ChooseContinuation(Request{Backend: backend, RunID: continueID}, false, "")
 	return pick, why
 }
 
-// keep says why a nearly spent plan must not move this run, or "".
-func (req Request) keep() string {
+func (req Request) pinnedBackend() string {
 	if req.RunID == "" || req.Retrieval == "off" {
 		return ""
 	}
@@ -541,7 +549,7 @@ func (req Request) keep() string {
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		if chain[i].Result.Retrieval != nil {
-			return "to keep its retrieval pin"
+			return chain[i].Backend
 		}
 		// A fresh hand-over left the pins before it behind.
 		if chain[i].ContinueRoute == runlog.RouteFreshHandover {
@@ -551,8 +559,8 @@ func (req Request) keep() string {
 	return ""
 }
 
-// ChooseContinuation checks the session's account before moving it to a partner.
-func ChooseContinuation(req Request, noSwitch bool, freshField string) (string, string, error) {
+// ChooseContinuation returns a wait scope when a limit prevents starting on the pinned backend.
+func ChooseContinuation(req Request, noSwitch bool, freshField string) (pick, why string, wait WaitScope, err error) {
 	meant := req.Backend
 	var prev runlog.Record
 	if req.RunID != "" {
@@ -571,39 +579,63 @@ func ChooseContinuation(req Request, noSwitch bool, freshField string) (string, 
 	}
 	now := time.Now()
 	p, _ := resolve.BackendPreferences(runlog.Home())
+	keep := ""
+	if !noSwitch {
+		if pinned := req.pinnedBackend(); pinned != "" {
+			if pinned != meant {
+				return req.Backend, "", WaitScope{}, nil
+			}
+			keep = retrievalKeep
+		}
+	}
 	account := prev.Result.Account
 	if prev.Done && meant == prev.Backend && !req.freshFor(prev.Backend, meant) &&
 		(account != "" || len(p.AccountsFor(meant)) > 0) && (req.Account == "" || req.Account == account) {
 		if account != "" && !slices.ContainsFunc(p.AccountsFor(meant), func(a prefs.Account) bool { return a.Name == account }) {
-			return req.Backend, "", nil
+			return req.Backend, "", WaitScope{}, nil
 		}
 		gone := Spent(nil).out(meant, account, model, now)
 		if gone == "" {
-			return req.Backend, "", nil
+			return req.Backend, "", WaitScope{}, nil
+		}
+		if keep != "" {
+			why := limitKeeping(meant, gone, keep)
+			if freshField != "" {
+				why += "; use " + freshField + " to continue on another account"
+			}
+			return req.Backend, why, WaitScope{Backend: meant, Account: account, Model: model, Pinned: true}, nil
 		}
 		why := gone
 		if !noSwitch && req.Account == "" {
 			pick, reason, _ := pickPartner(p, meant, gone, now, nil)
 			if pick != meant {
-				return pick, reason, nil
+				return pick, reason, WaitScope{}, nil
 			}
 			if reason != "" {
 				why = reason
 			}
 		}
 		if freshField != "" {
-			return req.Backend, why, fmt.Errorf("%s; use %s to continue on another account", why, freshField)
+			return req.Backend, why, WaitScope{}, fmt.Errorf("%s; use %s to continue on another account", why, freshField)
 		}
-		return req.Backend, why, nil
+		return req.Backend, why, WaitScope{}, nil
+	}
+	if keep != "" && req.Account != "" && prev.Done && req.freshFor(prev.Backend, meant) {
+		if account, _, gone := chooseAccount(p, meant, req.Account, model, now, nil); account.Name != "" && gone != "" {
+			return req.Backend, limitKeeping(meant, gone, keep), WaitScope{Backend: meant, Account: account.Name, Model: model, Pinned: true}, nil
+		}
 	}
 	if !noSwitch && req.Account == "" {
-		pick, why, _ := PickKeeping(meant, model, now, nil, req.keep())
-		if pick != meant {
-			return pick, why, nil
+		pick, why, bothOut := PickKeeping(meant, model, now, nil, keep)
+		if bothOut && keep != "" {
+			return req.Backend, why, WaitScope{Backend: meant, Model: model}, nil
 		}
-		return req.Backend, why, nil
+		if pick != meant {
+			return pick, why, WaitScope{}, nil
+		}
+		return req.Backend, why, WaitScope{}, nil
 	}
-	return req.Backend, "", nil
+	return req.Backend, "", WaitScope{}, nil
 }
 
 const carryOnPrompt = "The turn above stopped before it finished: %s reached its plan's usage limit. " +
@@ -661,6 +693,7 @@ func (c *CarryOn) plan() error {
 	c.Plan = plan
 	c.Task = agent.Task{Prompt: fmt.Sprintf(carryOnPrompt, c.From), Purpose: c.prev.Purpose, Dir: plan.Dir, Options: c.prev.Options, Approve: c.prev.Approve}
 	c.Task.Model = plan.Model
+	plan.ApplyRetrieval(&c.Task.Options)
 	return nil
 }
 
@@ -670,7 +703,7 @@ type Waits struct {
 	KeepAccount bool
 }
 
-// After persists a limit and plans a switch, or returns nil; with wait_limit set and no partner ready, it plans a wait.
+// After persists a limit and plans a switch or a wait within the run's budget.
 func After(prevID, backend string, prev agent.Task, res agent.Result, w Waits) (next *CarryOn, why string, err error) {
 	if res.Status != agent.StatusLimited {
 		return nil, "", nil
@@ -683,8 +716,6 @@ func After(prevID, backend string, prev agent.Task, res agent.Result, w Waits) (
 		w.Budget = NewBudget(time.Duration(prev.WaitLimit))
 	}
 	pinned := prev.NoSwitch || w.KeepAccount
-	// A retrieval pin binds the run to its backend, so a partner's sooner reset is no use to it.
-	retrievalPinned := prev.Retrieval != "" && prev.Retrieval != "off"
 
 	now := time.Now()
 	spent := Spent{}
@@ -694,6 +725,12 @@ func After(prevID, backend string, prev agent.Task, res agent.Result, w Waits) (
 		msg += " (until " + when(res.LimitResets) + ")"
 	}
 	other := Partner(backend, now, spent)
+	req := Request{RunID: prevID, Retrieval: prev.Retrieval}
+	retrievalPinned := RetrievalOn(prev.Retrieval) || req.pinnedBackend() == backend
+	if retrievalPinned && (prev.NoSwitch || other != backend) {
+		return waitCarry(prevID, backend, prev, res, why+limitKeeping(backend, msg, retrievalKeep), w.Budget,
+			WaitScope{Backend: backend, Account: res.Account, Model: prev.Model, Pinned: pinned})
+	}
 	if prev.NoSwitch || other == "" {
 		if prev.WaitLimit <= 0 {
 			return nil, "", nil
