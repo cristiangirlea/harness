@@ -5,6 +5,30 @@ import (
 	"time"
 )
 
+func TestUsageLimitModelScope(t *testing.T) {
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.Local)
+	for _, word := range []string{"Fable", "Opus", "fable", "opus", "usage", "weekly", "daily", "monthly", "hourly", "session", "plan", "org", "organization", "5-hour", "",
+		"Pro", "Max", "Claude", "Codex", "Extra-Usage", "Five-Hour", "Spend", "Credit", "Credits", "Quota", "Subscription", "Account"} {
+		name := word
+		if word != "" {
+			word += " "
+		}
+		want := ""
+		if name == "Fable" || name == "Opus" {
+			want = name
+		}
+		limited, reset, model := usageLimit("You've hit your "+word+"limit · resets Dec 13, 12pm", now)
+		if !limited || reset.IsZero() || model != want {
+			t.Errorf("%q: limit = %v, %v, %q, want model %q", name, limited, reset, model, want)
+		}
+	}
+	for _, msg := range []string{"usage limit reached", "You've reached your Fable limit", "Fable requires usage credits"} {
+		if limited, _, model := usageLimit(msg, now); !limited || model != "" {
+			t.Errorf("%q: limited = %v, model = %q", msg, limited, model)
+		}
+	}
+}
+
 func TestUsageLimitReadsTheWordsTheCLIsUse(t *testing.T) {
 	// Local is pinned so that a reset time without a zone is read the same way
 	// on every machine.
@@ -54,7 +78,7 @@ func TestUsageLimitReadsTheWordsTheCLIsUse(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			limited, resets := usageLimit(c.msg, now)
+			limited, resets, _ := usageLimit(c.msg, now)
 			if !limited {
 				t.Fatalf("%q should read as a usage limit", c.msg)
 			}
@@ -81,7 +105,7 @@ func TestUsageLimitLeavesOtherErrorsAlone(t *testing.T) {
 		"You've reached your per-minute request limit.",
 		"error_max_turns",
 	} {
-		if limited, _ := usageLimit(msg, now); limited {
+		if limited, _, _ := usageLimit(msg, now); limited {
 			t.Errorf("%q is not a plan's usage limit", msg)
 		}
 	}
@@ -95,7 +119,7 @@ func TestUsageLimitDropsAResetTimeItCannotTrust(t *testing.T) {
 		// Further off than any plan's window.
 		"You've hit your usage limit. Try again in 40 days.",
 	} {
-		limited, resets := usageLimit(msg, now)
+		limited, resets, _ := usageLimit(msg, now)
 		if !limited {
 			t.Fatalf("%q should still read as a limit", msg)
 		}
@@ -107,11 +131,11 @@ func TestUsageLimitDropsAResetTimeItCannotTrust(t *testing.T) {
 
 func TestAClockTimeJustPassedIsNotTomorrow(t *testing.T) {
 	now := time.Date(2026, 10, 11, 22, 15, 0, 0, time.Local)
-	limited, resets := usageLimit("You've hit your session limit · resets 10:10pm", now)
+	limited, resets, _ := usageLimit("You've hit your session limit · resets 10:10pm", now)
 	if !limited || !resets.IsZero() {
 		t.Errorf("five minutes after the reset: limited %v, resets %v; want limited with no time to remember", limited, resets)
 	}
-	_, resets = usageLimit("You've hit your session limit · resets 10:00pm", now)
+	_, resets, _ = usageLimit("You've hit your session limit · resets 10:00pm", now)
 	if want := time.Date(2026, 10, 12, 22, 0, 0, 0, time.Local); !resets.Equal(want) {
 		t.Errorf("a quarter of an hour after: resets %v, want tomorrow %v", resets, want)
 	}
@@ -123,7 +147,7 @@ const agyQuotaMessage = "error: Individual quota reached. Please upgrade your su
 
 func TestUsageLimitReadsAgysErrorObject(t *testing.T) {
 	now := time.Date(2026, 10, 16, 10, 57, 45, 0, time.UTC)
-	limited, resets := usageLimit(agyQuotaMessage, now)
+	limited, resets, _ := usageLimit(agyQuotaMessage, now)
 	if !limited {
 		t.Fatal("agy's RESOURCE_EXHAUSTED 429 should read as a usage limit")
 	}
@@ -136,16 +160,16 @@ func TestUsageLimitReadsAgysErrorObject(t *testing.T) {
 		`AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 500): Resets in 1h.","status":"RESOURCE_EXHAUSTED","error_code":500}`,
 		`AGY_ERROR: not json`,
 	} {
-		if limited, _ := usageLimit(msg, now); limited {
+		if limited, _, _ := usageLimit(msg, now); limited {
 			t.Errorf("%q is not agy's usage limit", msg)
 		}
 	}
-	if limited, resets := usageLimit(`AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): quota reached.","status":"RESOURCE_EXHAUSTED","error_code":429}`, now); !limited || !resets.IsZero() {
+	if limited, resets, _ := usageLimit(`AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): quota reached.","status":"RESOURCE_EXHAUSTED","error_code":429}`, now); !limited || !resets.IsZero() {
 		t.Errorf("without a reset: limited %v, resets %v; want limited with no time", limited, resets)
 	}
 	// agy retries, so another error may come before the quota one.
 	retried := `AGY_ERROR: {"short_error":"UNAVAILABLE (code 503): try again.","status":"UNAVAILABLE","error_code":503,"retryable":true}` + "\n" + agyQuotaMessage
-	if limited, resets := usageLimit(retried, now); !limited || resets.IsZero() {
+	if limited, resets, _ := usageLimit(retried, now); !limited || resets.IsZero() {
 		t.Errorf("a 503 before the quota error: limited %v, resets %v; want limited with a time", limited, resets)
 	}
 }

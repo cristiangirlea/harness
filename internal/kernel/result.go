@@ -64,6 +64,7 @@ type Result struct {
 	Session string `json:"session,omitempty"`
 	// LimitResets is absent when the CLI gives no time.
 	LimitResets time.Time `json:"limit_resets,omitzero"`
+	LimitModel  string    `json:"limit_model,omitempty"`
 	// CLIVersion is the version the CLI recorded for this run.
 	CLIVersion string `json:"cli_version,omitempty"`
 	// StartRefusal marks an error raised before the agent started that every try would repeat; it is never recorded.

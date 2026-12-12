@@ -373,6 +373,9 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	waits := followup.NewBudget(time.Duration(opts.WaitLimit))
 	if *continueID != "" {
 		req := followup.Request{RunID: *continueID, Backend: backend, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
+		if set["m"] || set["model"] {
+			req.Model = opts.Model // the limit check weighs the model this run asks for
+		}
 		chosen, reason, scope, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
 		if err != nil {
 			return 2, err
@@ -455,11 +458,11 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if !opts.NoSwitch && *account == "" && *continueID == "" {
 		meant := backend
 		var bothOut bool
-		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval)
+		backend, routed, bothOut = followup.ChooseWaiting(backend, opts.Retrieval, opts.Model)
 		// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
 		pinned := bothOut && followup.RetrievalOn(opts.Retrieval)
 		if bothOut && opts.WaitLimit > 0 {
-			waited, err := waitToStart(parent, followup.WaitScope{Backend: meant, Partner: !pinned}, routed, waits)
+			waited, err := waitToStart(parent, followup.WaitScope{Backend: meant, Model: opts.Model, Partner: !pinned}, routed, waits)
 			if err != nil {
 				return 1, err
 			}
@@ -487,6 +490,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if err := preference.Check(backend); err != nil {
 		return 2, fmt.Errorf("run: %w", err)
 	}
+	plan.Model = opts.Model
 	b, err := plan.BackendFor(backend)
 	if err != nil {
 		return 2, err
@@ -581,7 +585,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	var why string
 	if ctx.Err() == nil {
 		next, why, err = followup.After(rec.ID(), backend, task, res, followup.Waits{Budget: waits, KeepAccount: *account != ""})
-	} else if err := followup.Note(backend, res); err != nil {
+	} else if err := followup.Note(backend, res, task.Model); err != nil {
 		fmt.Fprintln(os.Stderr, "hrn: the limit was not remembered:", err)
 	}
 	if next != nil && next.Waiting != "" {
@@ -627,7 +631,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 			fmt.Fprintln(os.Stderr, "hrn: "+runlog.CloseMessage(err))
 		}
 		// Limited too: remembered, so the next run does not try it first.
-		if err := followup.Note(next.To, res); err != nil {
+		if err := followup.Note(next.To, res, next.Task.Model); err != nil {
 			fmt.Fprintln(os.Stderr, "hrn: the limit was not remembered:", err)
 		}
 		finished(nrec.ID(), res)
@@ -857,6 +861,9 @@ func cmdBackends(args []string) error {
 			}
 		} else if s := limits.Status(name, now); s != "" {
 			fmt.Printf("    %-9s %s\n", "", s)
+		}
+		for _, limit := range limits.ModelLimits(name, now) {
+			fmt.Printf("    %-9s %s\n", "", limit)
 		}
 	}
 	for _, line := range layers.OrganisationLines() {

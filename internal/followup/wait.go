@@ -48,6 +48,10 @@ func (b *Budget) left(now time.Time) time.Duration {
 
 // EarliestReset returns the soonest remembered reset among backends and their named accounts, or a zero Reset.
 func EarliestReset(now time.Time, backends ...string) Reset {
+	return earliestReset(now, "", backends)
+}
+
+func earliestReset(now time.Time, model string, backends []string) Reset {
 	p, _ := resolve.BackendPreferences(runlog.Home())
 	var best Reset
 	for _, b := range backends {
@@ -59,7 +63,7 @@ func EarliestReset(now time.Time, backends ...string) Reset {
 			}
 		}
 		for _, a := range accounts {
-			if until := limits.UntilAccount(b, a, now); !until.IsZero() && (best.Until.IsZero() || until.Before(best.Until)) {
+			if until := limits.UntilModel(b, a, model, now); !until.IsZero() && (best.Until.IsZero() || until.Before(best.Until)) {
 				best = Reset{Backend: b, Account: a, Until: until}
 			}
 		}
@@ -69,8 +73,8 @@ func EarliestReset(now time.Time, backends ...string) Reset {
 
 // soonest is the earliest reset of own, or of another backend that would be ready once it resets.
 // A partner kept out by more than its limit (per-token billing, not installed) is never waited for.
-func soonest(now time.Time, own string, spent Spent, others ...string) Reset {
-	r := EarliestReset(now, own)
+func soonest(now time.Time, own, model string, spent Spent, others ...string) Reset {
+	r := earliestReset(now, model, []string{own})
 	for _, o := range others {
 		c := EarliestReset(now, o)
 		if c.Until.IsZero() || !r.Until.IsZero() && !c.Until.Before(r.Until) {
@@ -78,7 +82,7 @@ func soonest(now time.Time, own string, spent Spent, others ...string) Reset {
 		}
 		free := Spent{}
 		for k, v := range spent {
-			if k != o && !strings.HasPrefix(k, o+"@") {
+			if k != o && !strings.HasPrefix(k, o+"@") && !strings.HasPrefix(k, o+"#") {
 				free[k] = v
 			}
 		}
@@ -91,13 +95,13 @@ func soonest(now time.Time, own string, spent Spent, others ...string) Reset {
 
 // WaitScope is what a wait may free: any account of Backend, only Account when Pinned, and with Partner its partner too.
 type WaitScope struct {
-	Backend, Account string
-	Pinned, Partner  bool
+	Backend, Account, Model string
+	Pinned, Partner         bool
 }
 
 func (s WaitScope) soonest(now time.Time, spent Spent) Reset {
 	if s.Pinned {
-		return Reset{Backend: s.Backend, Account: s.Account, Until: limits.UntilAccount(s.Backend, s.Account, now)}
+		return Reset{Backend: s.Backend, Account: s.Account, Until: limits.UntilModel(s.Backend, s.Account, s.Model, now)}
 	}
 	var others []string
 	if s.Partner {
@@ -105,7 +109,7 @@ func (s WaitScope) soonest(now time.Time, spent Spent) Reset {
 			others = append(others, other)
 		}
 	}
-	return soonest(now, s.Backend, spent, others...)
+	return soonest(now, s.Backend, s.Model, spent, others...)
 }
 
 // Sleep sleeps for d or until ctx ends, returning ctx's error then.
@@ -192,6 +196,11 @@ func WaitFor(ctx context.Context, s WaitScope, spent Spent, b *Budget, note func
 		return Reset{}, err
 	}
 	delete(spent, accountLabel(r.Backend, r.Account))
+	model := ""
+	if r.Backend == s.Backend {
+		model = s.Model
+	}
+	delete(spent, modelLabel(r.Backend, r.Account, model))
 	return r, nil
 }
 
@@ -200,7 +209,7 @@ func RetrievalOn(mode string) bool { return mode != "" && mode != "off" }
 
 // ChooseWaiting is Choose for a new run, named or not; bothOut reports that only a reset can let it start, the backend and its partner both being limited.
 // A run with retrieval on never moves, since its knowledge version is bound to that backend and model: a limit on it counts as bothOut.
-func ChooseWaiting(backend, retrieval string) (pick, why string, bothOut bool) {
+func ChooseWaiting(backend, retrieval, model string) (pick, why string, bothOut bool) {
 	meant := backend
 	if meant == "" {
 		meant = resolve.DefaultBackendNameIn(runlog.Home())
@@ -209,7 +218,7 @@ func ChooseWaiting(backend, retrieval string) (pick, why string, bothOut bool) {
 	if RetrievalOn(retrieval) {
 		keep = retrievalKeep
 	}
-	pick, why, bothOut = PickKeeping(meant, time.Now(), nil, keep)
+	pick, why, bothOut = PickKeeping(meant, model, time.Now(), nil, keep)
 	if pick == meant {
 		pick = backend
 	}

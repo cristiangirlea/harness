@@ -31,7 +31,7 @@ func fakeSleep(t *testing.T) *[]time.Duration {
 
 func noteLimit(t *testing.T, backend, account string, until time.Time) {
 	t.Helper()
-	if err := limits.NoteAccount(backend, account, agent.Result{Status: agent.StatusLimited, LimitResets: until}); err != nil {
+	if err := limits.NoteAccount(backend, account, agent.Result{Status: agent.StatusLimited, LimitResets: until}, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -433,11 +433,11 @@ func TestChooseWaitingKeepsARetrievalPinnedRunOnItsLimitedBackend(t *testing.T) 
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t, true, true)
 	noteLimit(t, "codex", "", time.Now().Add(time.Hour))
-	pick, why, bothOut := ChooseWaiting("codex", "required")
+	pick, why, bothOut := ChooseWaiting("codex", "required", "")
 	if pick != "codex" || !bothOut || !strings.Contains(why, "codex is at its usage limit") || !strings.Contains(why, "staying on codex to keep its retrieval pin") {
 		t.Fatalf("required: pick %q, bothOut %v, why %q; want codex kept and nothing to start", pick, bothOut, why)
 	}
-	if pick, _, bothOut := ChooseWaiting("codex", "off"); pick != "claude" || bothOut {
+	if pick, _, bothOut := ChooseWaiting("codex", "off", ""); pick != "claude" || bothOut {
 		t.Fatalf("off: pick %q, bothOut %v; want claude", pick, bothOut)
 	}
 }
@@ -448,7 +448,7 @@ func TestChooseWaitingKeepsAPinnedRunOnTheDefaultBackendUnnamed(t *testing.T) {
 	def := resolve.DefaultBackendNameIn(runlog.Home())
 	noteLimit(t, def, "", time.Now().Add(time.Hour))
 	// An empty pick is still the default, so the run keeps its model and is not counted as a switch.
-	if pick, why, bothOut := ChooseWaiting("", "required"); pick != "" || !bothOut || !strings.Contains(why, "to keep its retrieval pin") {
+	if pick, why, bothOut := ChooseWaiting("", "required", ""); pick != "" || !bothOut || !strings.Contains(why, "to keep its retrieval pin") {
 		t.Fatalf("pick %q, bothOut %v, why %q; want the default kept", pick, bothOut, why)
 	}
 }

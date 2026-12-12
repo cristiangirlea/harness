@@ -259,6 +259,7 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	}
 
 	if !worker {
+		plan.Model = task.Model
 		b, err = nonWorkerBackend(b, preferences, plan)
 		if err != nil {
 			var limited followup.AccountLimitError

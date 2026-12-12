@@ -38,7 +38,7 @@ func TestPickMovesANearlySpentBackendToItsPartner(t *testing.T) {
 			t.Setenv("HRN_HOME", t.TempDir())
 			standIn(t, true, true)
 			fakeQuota(t, map[string]quota.Quota{"codex": q})
-			pick, why, both := Pick("codex", now, nil)
+			pick, why, both := Pick("codex", "", now, nil)
 			if pick != "claude" || both {
 				t.Fatalf("Pick = %q (both out %v), want claude", pick, both)
 			}
@@ -51,7 +51,7 @@ func TestPickMovesANearlySpentBackendToItsPartner(t *testing.T) {
 					t.Errorf("why = %q, want it to contain %q", why, want)
 				}
 			}
-			if pick, why, _ := ChooseWaiting("codex", ""); pick != "claude" || why == "" {
+			if pick, why, _ := ChooseWaiting("codex", "", ""); pick != "claude" || why == "" {
 				t.Errorf("ChooseWaiting(codex) = %q, %q; want claude and a reason", pick, why)
 			}
 		})
@@ -72,7 +72,7 @@ func TestPickIgnoresUnknownOrStaleQuota(t *testing.T) {
 			t.Setenv("HRN_HOME", t.TempDir())
 			standIn(t, true, true)
 			fakeQuota(t, map[string]quota.Quota{"codex": q})
-			if pick, why, both := Pick("codex", now, nil); pick != "codex" || why != "" || both {
+			if pick, why, both := Pick("codex", "", now, nil); pick != "codex" || why != "" || both {
 				t.Errorf("Pick = %q, %q, %v; want codex, no reason", pick, why, both)
 			}
 		})
@@ -87,7 +87,7 @@ func TestPickStaysOnANearlySpentBackendWhenThePartnerCannotHelp(t *testing.T) {
 		t.Setenv("HRN_HOME", t.TempDir())
 		standIn(t, true, true)
 		fakeQuota(t, map[string]quota.Quota{"codex": low, "claude": {Week: window(4, now.Add(24*time.Hour))}})
-		pick, why, both := Pick("codex", now, nil)
+		pick, why, both := Pick("codex", "", now, nil)
 		if pick != "codex" || both || !strings.Contains(why, "claude has") || !strings.Contains(why, "staying on codex") {
 			t.Errorf("Pick = %q, %q, %v; want codex with both quotas named", pick, why, both)
 		}
@@ -96,7 +96,7 @@ func TestPickStaysOnANearlySpentBackendWhenThePartnerCannotHelp(t *testing.T) {
 		t.Setenv("HRN_HOME", t.TempDir())
 		standIn(t, false, true)
 		fakeQuota(t, map[string]quota.Quota{"codex": low})
-		pick, why, both := Pick("codex", now, nil)
+		pick, why, both := Pick("codex", "", now, nil)
 		if pick != "codex" || both || !strings.Contains(why, "not installed") {
 			t.Errorf("Pick = %q, %q, %v; want codex and why the partner was passed over", pick, why, both)
 		}
@@ -105,11 +105,11 @@ func TestPickStaysOnANearlySpentBackendWhenThePartnerCannotHelp(t *testing.T) {
 		t.Setenv("HRN_HOME", t.TempDir())
 		standIn(t, true, true)
 		fakeQuota(t, map[string]quota.Quota{"codex": low})
-		if err := Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}); err != nil {
+		if err := Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, ""); err != nil {
 			t.Fatal(err)
 		}
 		// The nearly spent backend still works, so it is not out like a limited one.
-		pick, why, both := Pick("codex", now, nil)
+		pick, why, both := Pick("codex", "", now, nil)
 		if pick != "codex" || both || !strings.Contains(why, "claude is at its usage limit") {
 			t.Errorf("Pick = %q, %q, %v; want codex, not both out", pick, why, both)
 		}
@@ -121,13 +121,13 @@ func TestANamedBackendMovesOffANearlySpentPlan(t *testing.T) {
 	standIn(t, true, true)
 	now := time.Now()
 	fakeQuota(t, map[string]quota.Quota{"codex": {FiveHour: window(2, now.Add(time.Hour))}})
-	if pick, why, _ := ChooseWaiting("codex", ""); pick != "claude" || !strings.Contains(why, "starting on claude") {
+	if pick, why, _ := ChooseWaiting("codex", "", ""); pick != "claude" || !strings.Contains(why, "starting on claude") {
 		t.Errorf("ChooseWaiting(codex) = %q, %q; want claude and why", pick, why)
 	}
-	if pick, why, _ := ChooseWaiting("codex", "required"); pick != "codex" || !strings.Contains(why, "to keep its retrieval pin") {
+	if pick, why, _ := ChooseWaiting("codex", "required", ""); pick != "codex" || !strings.Contains(why, "to keep its retrieval pin") {
 		t.Errorf("ChooseWaiting(codex, retrieval) = %q, %q; want codex and why", pick, why)
 	}
-	if pick, _, _ := ChooseWaiting("codex", "off"); pick != "claude" {
+	if pick, _, _ := ChooseWaiting("codex", "off", ""); pick != "claude" {
 		t.Errorf("ChooseWaiting(codex, retrieval off) = %q, want claude", pick)
 	}
 }
@@ -175,7 +175,7 @@ func TestAccountsKeepTheirOwnReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeQuota(t, map[string]quota.Quota{"codex": {FiveHour: window(1, now.Add(time.Hour))}})
-	if pick, why, _ := Pick("codex", now, nil); pick != "codex" || why != "" {
+	if pick, why, _ := Pick("codex", "", now, nil); pick != "codex" || why != "" {
 		t.Errorf("Pick = %q, %q; a backend with accounts chooses among them instead", pick, why)
 	}
 }

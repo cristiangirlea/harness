@@ -67,17 +67,37 @@ func TestAccountChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	choice("", "a", false)
-	if err := limits.NoteAccount("codex", "a", limited); err != nil {
+	if err := limits.NoteAccount("codex", "a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	choice("", "b", true)
 	choice("a", "a", true)
-	if err := limits.NoteAccount("codex", "b", limited); err != nil {
+	if err := limits.NoteAccount("codex", "b", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	choice("", "", true)
-	if got, _, _ := Pick("codex", now, nil); got != "claude" {
+	if got, _, _ := Pick("codex", "", now, nil); got != "claude" {
 		t.Fatalf("Pick = %q", got)
+	}
+}
+
+func TestAccountChoiceUsesTheRequestedModel(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	now := time.Now()
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"claude": {
+		{Name: "a", Home: t.TempDir()}, {Name: "b", Home: t.TempDir()},
+	}}}
+	limited := agent.Result{Status: agent.StatusLimited, LimitModel: "Fable", LimitResets: now.Add(time.Hour)}
+	if err := limits.NoteAccount("claude", "a", limited, "claude-fable-5-2"); err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]string{"claude-fable-5-2": "b", "opus": "a", "": "a"} {
+		if got, configured, why := chooseAccount(p, "claude", "", model, now, nil); !configured || got.Name != want {
+			t.Errorf("model %q chose %q, configured %t (%s), want %q", model, got.Name, configured, why, want)
+		}
+		if why := backendOut(p, "claude", model, now, nil); why != "" {
+			t.Errorf("model %q still has an account: %s", model, why)
+		}
 	}
 }
 
@@ -127,7 +147,7 @@ func TestAccountContinuationAndCarryOn(t *testing.T) {
 	if limits.UntilAccount("codex", "a", time.Now()).IsZero() || !limits.Until("codex", time.Now()).IsZero() {
 		t.Fatal("wrong limit key")
 	}
-	if err := limits.NoteAccount("codex", "b", res); err != nil {
+	if err := limits.NoteAccount("codex", "b", res, ""); err != nil {
 		t.Fatal(err)
 	}
 	next, why, err = After(rec.ID(), "codex", task, res, Waits{})
@@ -167,7 +187,7 @@ func TestBackendForConfiguresACopyAndRejectsTheRememberedAccount(t *testing.T) {
 		registered.Account != "" || registered.AccountHome != "" || registered.ProviderTarget != "" {
 		t.Fatal("account and provider must be set together on the copy")
 	}
-	if err := limits.NoteAccount("claude", "team-a", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+	if err := limits.NoteAccount("claude", "team-a", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := BackendFor("claude", "team-a"); err == nil || !strings.Contains(err.Error(), "at its usage limit") {
@@ -194,7 +214,7 @@ func TestChooseLimitedContinuationWithNamedAccounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-			if err := limits.NoteAccount("claude", account, limited); err != nil {
+			if err := limits.NoteAccount("claude", account, limited, ""); err != nil {
 				t.Fatal(err)
 			}
 			pick, why := Choose("", rec.ID())

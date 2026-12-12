@@ -28,7 +28,7 @@ func localChain(t *testing.T, p prefs.Prefs) agent.Result {
 	agent.Register(stub{"agy", true})
 	t.Cleanup(func() { agent.Register(orig) })
 	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := Note("codex", res); err != nil {
+	if err := Note("codex", res, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := prefs.Save(runlog.Home(), p); err != nil {
@@ -40,7 +40,7 @@ func localChain(t *testing.T, p prefs.Prefs) agent.Result {
 func limitAlso(t *testing.T, names ...string) {
 	t.Helper()
 	for _, name := range names {
-		if err := Note(name, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+		if err := Note(name, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,7 +135,7 @@ func TestAKeyKeepsTheLocalAPIOut(t *testing.T) {
 				t.Fatalf("detect with a key: %v", err)
 			}
 			// A plan partner kept out still says why the local api did not take over.
-			if _, why, _ := Pick("codex", time.Now(), nil); !strings.Contains(why, key) {
+			if _, why, _ := Pick("codex", "", time.Now(), nil); !strings.Contains(why, key) {
 				t.Fatalf("pick: %s", why)
 			}
 		})
@@ -204,7 +204,7 @@ func TestTheLocalAPIBackendReachesOnlyItsEndpoint(t *testing.T) {
 func TestUnreadablePreferencesLeaveReasonsAndDetectionAsBefore(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t, true, true)
-	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	if err := os.WriteFile(filepath.Join(runlog.Home(), "backends.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}

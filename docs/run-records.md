@@ -288,8 +288,8 @@ home cannot be resolved, record operations fail; set `HRN_HOME` to a usable dire
   ([A fresh hand-over](backends.md#a-fresh-hand-over))
 - `result.json` — status (`ok|error|refused|max_turns|timeout|budget|canceled|limited`), final answer, turns,
   tokens, cache, cost (`cost_is_estimate` for the api backend), duration, the
-  claude, codex or agy `session` id, and for a `limited` run `limit_resets`, when its plan's
-  limit lifts
+  claude, codex or agy `session` id, and for a `limited` run `limit_resets` when the limit
+  lifts and `limit_model` when the message names a model
 
 `result.json` includes `recovery_required: true` when a durable api operation needs
 reconciliation before it can resume; the field is omitted otherwise.

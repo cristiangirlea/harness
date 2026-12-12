@@ -478,7 +478,7 @@ func TestBackendsAccountFlagsAndRunRefusal(t *testing.T) {
 		}
 	}
 
-	if err := limits.NoteAccount("claude", "team-b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
+	if err := limits.NoteAccount("claude", "team-b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	out, err := captureStdout(t, func() error { return cmdBackends(nil) })

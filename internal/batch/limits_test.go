@@ -192,6 +192,24 @@ func TestAnAttemptMeantForALimitedBackendStartsOnItsPartner(t *testing.T) {
 	}
 }
 
+func TestAnAttemptOnAnotherModelStaysOnItsBackend(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour), LimitModel: "Fable"}
+	if err := limits.Note("claude", limited); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := run(t, Spec{Dir: dir, Backend: "claude", Options: agent.Options{Model: "sonnet"},
+		Tasks: []Task{{ID: "same-backend", Prompt: "p"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusPass || len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "claude" {
+		t.Fatalf("task = %+v, want one claude attempt", tr)
+	}
+	if rec := firstRun(t, tr); rec.Task.Model != "sonnet" {
+		t.Errorf("model = %q, want sonnet", rec.Task.Model)
+	}
+}
+
 func TestARoutedAttemptMovedByALimitDropsTheRoutedChoice(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
@@ -246,6 +264,135 @@ func TestARoutedAttemptThatReachesItsLimitIsCarriedOnWithThePartnersFallbackRow(
 	rec := firstRun(t, TaskResult{ID: tr.ID, Attempts: tr.Attempts[1:]})
 	if rec.Task.Model != "second" || rec.Task.Effort != "low" || rec.RoutedBy == nil || !rec.RoutedBy.Fallback || rec.RoutedBy.Eval != "e2" {
 		t.Errorf("carry-on ran model %q, effort %q, routed by %+v", rec.Task.Model, rec.Task.Effort, rec.RoutedBy)
+	}
+}
+
+func TestRoutedCarryOnChecksThePartnersFallbackModel(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	limited := agent.Result{Status: agent.StatusLimited, LimitModel: "Fable", LimitResets: time.Now().Add(time.Hour)}
+	if err := limits.NoteAccount("claude", "", limited, "fable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runlog.Home(), "route.json"), []byte(`{"implement":{"backend":"codex","model":"routed",
+		"fallbacks":[{"backend":"claude","model":"fable"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	res, events := run(t, Spec{Dir: dir, Tasks: []Task{{ID: "carried", Prompt: "Implement a widget"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusFail || len(tr.Attempts) != 1 || tr.Attempts[0].Result.Status != agent.StatusLimited {
+		t.Fatalf("task = %+v, want only the limited codex attempt", tr)
+	}
+	if got := eventTexts(events, "switch"); !strings.Contains(got, "claude is at its usage limit") {
+		t.Errorf("switch events = %q, want the fallback limit", got)
+	}
+}
+
+func TestASwitchedAttemptChoosesItsAccountForThePartnersFallbackModel(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	pref := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {{Name: "first", Home: t.TempDir()}, {Name: "second", Home: t.TempDir()}}}}
+	if err := prefs.Save(runlog.Home(), pref); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour)
+	if err := limits.NoteAccount("claude", "", agent.Result{Status: agent.StatusLimited, LimitResets: soon}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"first", "second"} {
+		if err := limits.NoteAccount("codex", account, agent.Result{Status: agent.StatusLimited, LimitModel: "Spark", LimitResets: soon}, "spark-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(runlog.Home(), "route.json"), []byte(`{"implement":{"backend":"claude","model":"opus-x",
+		"fallbacks":[{"backend":"codex","model":"spark-1"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var codexCalls int
+	agent.Register(stub{"codex", func(context.Context, agent.Task) agent.Result {
+		codexCalls++
+		return agent.Result{Backend: "codex", Status: agent.StatusOK}
+	}})
+	res, _ := run(t, Spec{Dir: dir, Tasks: []Task{{ID: "switched", Prompt: "Implement a widget"}}})
+	if tr := res.Tasks[0]; codexCalls != 0 || tr.Status == StatusPass || !strings.Contains(tr.Error, "usage limit") {
+		t.Fatalf("codex ran %d times, task %+v; want no codex account for the limited fallback model", codexCalls, tr)
+	}
+}
+
+func TestASwitchedAttemptReadsItsFallbackRouteOnce(t *testing.T) {
+	dir := initRepo(t)
+	standIn(t)
+	if err := limits.NoteAccount("claude", "", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runlog.Home(), "route.json"), []byte(`{"implement":{"backend":"claude","model":"opus-x",
+		"fallbacks":[{"backend":"codex","effort":"bogus"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	agent.Register(stub{"codex", func(context.Context, agent.Task) agent.Result {
+		return agent.Result{Backend: "codex", Status: agent.StatusOK}
+	}})
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	prev := os.Stderr
+	os.Stderr = stderr
+	defer func() { os.Stderr = prev }()
+	res, _ := run(t, Spec{Dir: dir, Tasks: []Task{{ID: "switched", Prompt: "Implement a widget"}}})
+	if tr := res.Tasks[0]; len(tr.Attempts) != 1 || tr.Attempts[0].Backend != "codex" {
+		t.Fatalf("task = %+v, want one attempt carried to codex", tr)
+	}
+	data, _ := os.ReadFile(stderr.Name())
+	if got := strings.Count(string(data), "ignoring the fallback route"); got != 1 {
+		t.Errorf("fallback warnings = %d, want one per attempt: %q", got, data)
+	}
+}
+
+func TestBatchRemembersModelLimitWithoutAReset(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same model=%t", same), func(t *testing.T) {
+			dir := initRepo(t)
+			standIn(t)
+			var claudeModels []string
+			agent.Register(stub{"claude", func(_ context.Context, task agent.Task) agent.Result {
+				claudeModels = append(claudeModels, task.Model)
+				if len(claudeModels) == 1 {
+					return agent.Result{Status: agent.StatusLimited, LimitModel: "Fable"}
+				}
+				if err := os.WriteFile(filepath.Join(task.Dir, "done.txt"), []byte("done\n"), 0600); err != nil {
+					return agent.Result{Status: agent.StatusError, Error: err.Error()}
+				}
+				return agent.Result{Status: agent.StatusOK, Model: "opus", ModelReported: true}
+			}})
+			var codexCalls int
+			agent.Register(stub{"codex", func(_ context.Context, task agent.Task) agent.Result {
+				codexCalls++
+				if !same {
+					return agent.Result{Status: agent.StatusLimited}
+				}
+				if codexCalls == 2 {
+					if err := os.WriteFile(filepath.Join(task.Dir, "done.txt"), []byte("done\n"), 0600); err != nil {
+						return agent.Result{Status: agent.StatusError, Error: err.Error()}
+					}
+				}
+				return agent.Result{Status: agent.StatusOK}
+			}})
+			res, events := run(t, Spec{Dir: dir, Backend: "claude", Options: agent.Options{Model: "fable"},
+				Retry: []string{"claude"}, Gate: []string{"test -f done.txt"}, Tasks: []Task{{Prompt: "finish the work"}}})
+			tr := res.Tasks[0]
+			if tr.Status != StatusPass || len(tr.Attempts) != 3 {
+				t.Fatalf("task = %+v, want three attempts and a pass", tr)
+			}
+			if same {
+				if len(claudeModels) != 1 || !strings.Contains(eventTexts(events, "switch"), "claude reached its usage limit earlier in this task") {
+					t.Errorf("claude ran models %q, switch events %q, want the Fable retry skipped", claudeModels, eventTexts(events, "switch"))
+				}
+			} else if len(claudeModels) != 2 || claudeModels[1] != "" || tr.Attempts[2].Result.Model != "opus" {
+				t.Errorf("claude ran with model options %q, last result model %q, want Fable then default Opus", claudeModels, tr.Attempts[2].Result.Model)
+			}
+		})
 	}
 }
 
@@ -790,7 +937,7 @@ func TestANoSwitchTaskWaitsForItsOwnAccountAndRunsOnIt(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), pref); err != nil {
 		t.Fatal(err)
 	}
-	if err := limits.NoteAccount("codex", "b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(10 * time.Second)}); err != nil {
+	if err := limits.NoteAccount("codex", "b", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(10 * time.Second)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
@@ -801,7 +948,8 @@ func TestANoSwitchTaskWaitsForItsOwnAccountAndRunsOnIt(t *testing.T) {
 	// The stub cannot bind an account, so the one asked for is what it reports.
 	var asked []string
 	orig := backendForAccount
-	backendForAccount = func(name, account string) (agent.Backend, error) {
+	backendForAccount = func(plan followup.Plan, name string) (agent.Backend, error) {
+		account := plan.Account
 		asked = append(asked, name+"@"+account)
 		return stub{name, func(context.Context, agent.Task) agent.Result {
 			return agent.Result{Backend: name, Account: account, Status: agent.StatusOK, Final: "finished", Turns: 1}

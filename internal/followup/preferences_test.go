@@ -153,7 +153,7 @@ func TestChooseAndAfterUseOnlyAnEnabledInstalledPartner(t *testing.T) {
 			t.Cleanup(func() { agent.Register(orig) })
 			// Remember the limit before a preference can remove its partner.
 			res := agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-			if err := Note("codex", res); err != nil {
+			if err := Note("codex", res, ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.enabled != nil {
@@ -200,7 +200,7 @@ func TestAnEnabledAPIBackendCannotBecomeABilledCarryOn(t *testing.T) {
 	if ok, _ := Ready("api", time.Now(), nil); ok {
 		t.Fatal("api always bills per token")
 	}
-	if pick, _, _ := Pick("codex", time.Now(), Spent{"codex": true}); pick != "codex" {
+	if pick, _, _ := Pick("codex", "", time.Now(), Spent{"codex": true}); pick != "codex" {
 		t.Fatalf("switched to %s", pick)
 	}
 }
@@ -212,7 +212,7 @@ func TestALimitIsRememberedWhenThePreferenceHasNoPartner(t *testing.T) {
 		t.Fatal(err)
 	}
 	until := time.Now().Add(time.Hour).Truncate(time.Second)
-	if err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: until}); err != nil {
+	if err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: until}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := limits.Until("codex", time.Now()); !got.Equal(until) {
@@ -227,7 +227,7 @@ func TestAnEnabledAPIAheadOfAPlanBackendIsSkippedAsAPartner(t *testing.T) {
 	agent.Register(stub{"api", true})
 	t.Cleanup(func() { agent.Register(orig) })
 	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := Note("codex", res); err != nil {
+	if err := Note("codex", res, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "api", "claude"}}); err != nil {
@@ -274,11 +274,11 @@ func TestTheChoiceContinuesPastALimitedOrMeteredPartner(t *testing.T) {
 			}
 			now := time.Now()
 			for _, name := range tc.limited {
-				if err := Note(name, agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}); err != nil {
+				if err := Note(name, agent.Result{Status: agent.StatusLimited, LimitResets: now.Add(time.Hour)}, ""); err != nil {
 					t.Fatal(err)
 				}
 			}
-			pick, why, both := Pick("claude", now, nil)
+			pick, why, both := Pick("claude", "", now, nil)
 			stay := tc.want == ""
 			if stay && (pick != "claude" || !both || !strings.Contains(why, "usage limit")) {
 				t.Errorf("Pick = %q, %q, both out %v; want claude kept, all out", pick, why, both)
@@ -338,7 +338,7 @@ func TestNoteReportsAMalformedPreferenceFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runlog.Home(), "backends.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	err := Note("codex", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	if err == nil || !strings.Contains(err.Error(), "backends.json") {
 		t.Fatalf("got %v", err)
 	}

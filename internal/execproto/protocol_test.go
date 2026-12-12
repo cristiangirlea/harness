@@ -22,6 +22,7 @@ import (
 
 	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/followup"
+	"github.com/cristiangirlea/harness/internal/limits"
 	"github.com/cristiangirlea/harness/internal/prefs"
 	"github.com/cristiangirlea/harness/internal/resolve"
 	"github.com/cristiangirlea/harness/internal/retrieval"
@@ -1050,5 +1051,46 @@ func TestNonWorkerBackendUsesDeclaredClaudeProviderOnACopy(t *testing.T) {
 	if cli == registered || cli.Account != "second" || cli.AccountHome != home || cli.ProviderTarget != "vertex" ||
 		registered.Account != "" || registered.AccountHome != "" {
 		t.Fatal("non-worker startup must use the planned account and provider on the copy")
+	}
+}
+
+func TestExecSelectsAnAccountForTheRequestedModel(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, name), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	original, _ := agent.Get("claude")
+	agent.Register(agent.NewClaudeBackend())
+	t.Cleanup(func() { agent.Register(original) })
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"claude": {
+		{Name: "first", Home: t.TempDir()}, {Name: "second", Home: t.TempDir()},
+	}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	model := "claude-fable-5-2"
+	limited := agent.Result{Status: agent.StatusLimited, LimitModel: "Fable", LimitResets: time.Now().Add(time.Hour)}
+	if err := limits.NoteAccount("claude", "first", limited, model); err != nil {
+		t.Fatal(err)
+	}
+	var account string
+	h := openHarness(t, func(_ string, task agent.Task, _, _ string, _ *runlog.RoutedBy, _ string) (record, error) {
+		account = task.Account
+		return nil, errors.New("stop before launching the CLI")
+	})
+	h.next(t, "hello")
+	req := start(t.TempDir(), "claude")
+	req["task"].(map[string]any)["model"] = model
+	h.send(t, req)
+	h.next(t, "rejected")
+	h.exit(t, 2)
+	if account != "second" {
+		t.Errorf("selected account = %q, want second", account)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,8 +23,10 @@ const fileName = "limits.json"
 var mu sync.RWMutex
 
 type entry struct {
-	Until  time.Time `json:"until"`
-	Reason string    `json:"reason,omitempty"`
+	Until        time.Time `json:"until"`
+	Reason       string    `json:"reason,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	DefaultModel bool      `json:"default_model,omitempty"`
 }
 
 func path() string { return filepath.Join(runlog.Home(), fileName) }
@@ -54,10 +58,10 @@ func load() map[string]entry {
 
 // Note persists a known limit reset.
 func Note(backend string, res kernel.Result) error {
-	return NoteAccount(backend, "", res)
+	return NoteAccount(backend, "", res, "")
 }
 
-func NoteAccount(backend, account string, res kernel.Result) error {
+func NoteAccount(backend, account string, res kernel.Result, requestedModel string) error {
 	if res.Status != kernel.StatusLimited || res.LimitResets.IsZero() {
 		return nil
 	}
@@ -70,7 +74,13 @@ func NoteAccount(backend, account string, res kernel.Result) error {
 			delete(m, name)
 		}
 	}
-	m[accountKey(backend, account)] = entry{Until: res.LimitResets, Reason: res.Error}
+	key := accountKey(backend, account)
+	e := entry{Until: res.LimitResets, Reason: res.Error, Model: res.LimitModel}
+	if e.Model != "" {
+		key += "#" + strings.ToLower(e.Model)
+		e.DefaultModel = requestedModel == "" || m[key].DefaultModel
+	}
+	m[key] = e
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -108,7 +118,32 @@ func UntilAccount(backend, account string, now time.Time) time.Time {
 	mu.RLock()
 	m := load()
 	mu.RUnlock()
-	if e, ok := m[accountKey(backend, account)]; ok && e.Until.After(now) && !e.Until.After(now.Add(kernel.MaxLimitWindow)) {
+	return m[accountKey(backend, account)].validUntil(now)
+}
+
+// UntilModel returns the last applicable reset for the requested model.
+func UntilModel(backend, account, model string, now time.Time) time.Time {
+	mu.RLock()
+	m := load()
+	mu.RUnlock()
+	key := accountKey(backend, account)
+	until := m[key].validUntil(now)
+	model = strings.ToLower(model)
+	for k, e := range m {
+		if e.Model == "" || !strings.HasPrefix(k, key+"#") {
+			continue
+		}
+		if model == "" && e.DefaultModel || model != "" && strings.Contains(model, strings.ToLower(e.Model)) {
+			if reset := e.validUntil(now); reset.After(until) {
+				until = reset
+			}
+		}
+	}
+	return until
+}
+
+func (e entry) validUntil(now time.Time) time.Time {
+	if e.Until.After(now) && !e.Until.After(now.Add(kernel.MaxLimitWindow)) {
 		return e.Until
 	}
 	return time.Time{}
@@ -128,6 +163,44 @@ func Status(backend string, now time.Time) string {
 		return ""
 	}
 	return fmt.Sprintf("at its usage limit until %s, as remembered in %s (delete it if the limit has lifted)", when(until), path())
+}
+
+type ModelLimit struct {
+	Model   string    `json:"model"`
+	Until   time.Time `json:"until"`
+	Account string    `json:"account,omitempty"`
+}
+
+func ModelLimits(backend string, now time.Time) []ModelLimit {
+	mu.RLock()
+	m := load()
+	mu.RUnlock()
+	var found []ModelLimit
+	for key, e := range m {
+		if e.Model == "" {
+			continue
+		}
+		scope, _, _ := strings.Cut(key, "#")
+		name, account, _ := strings.Cut(scope, "@")
+		if until := e.validUntil(now); name == backend && !until.IsZero() {
+			found = append(found, ModelLimit{Model: e.Model, Until: until.UTC(), Account: account})
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Account != found[j].Account {
+			return found[i].Account < found[j].Account
+		}
+		return found[i].Model < found[j].Model
+	})
+	return found
+}
+
+func (l ModelLimit) String() string {
+	line := l.Model + " limit until " + when(l.Until)
+	if l.Account != "" {
+		return l.Account + ": " + line
+	}
+	return line
 }
 
 func when(t time.Time) string { return t.Local().Format("Jan 2 15:04") }
