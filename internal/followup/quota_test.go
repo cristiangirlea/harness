@@ -143,13 +143,13 @@ func TestANamedContinuationMovesOffANearlySpentPlan(t *testing.T) {
 		t.Fatal("a codex limit is remembered; this test needs none")
 	}
 
-	if pick, why, err := ChooseContinuation(Request{RunID: id}, false, ""); err != nil || pick != "claude" || why == "" {
+	if pick, why, _, err := ChooseContinuation(Request{RunID: id}, false, ""); err != nil || pick != "claude" || why == "" {
 		t.Errorf("unnamed continuation = %q, %q, %v; want claude", pick, why, err)
 	}
-	if pick, why, err := ChooseContinuation(Request{RunID: id, Backend: "codex"}, false, ""); err != nil || pick != "claude" || why == "" {
+	if pick, why, _, err := ChooseContinuation(Request{RunID: id, Backend: "codex"}, false, ""); err != nil || pick != "claude" || why == "" {
 		t.Errorf("named continuation = %q, %q, %v; want claude", pick, why, err)
 	}
-	if pick, why, err := ChooseContinuation(Request{RunID: id}, true, ""); err != nil || pick != "" || why != "" {
+	if pick, why, _, err := ChooseContinuation(Request{RunID: id}, true, ""); err != nil || pick != "" || why != "" {
 		t.Errorf("no-switch continuation = %q, %q, %v; want it left alone", pick, why, err)
 	}
 }
@@ -196,7 +196,7 @@ func TestAContinuationKeepsItsRetrievalPinOverALowQuota(t *testing.T) {
 			if err := rec.Close(res); err != nil {
 				t.Fatal(err)
 			}
-			pick, why, err := ChooseContinuation(Request{RunID: rec.ID(), Retrieval: mode}, false, "")
+			pick, why, _, err := ChooseContinuation(Request{RunID: rec.ID(), Retrieval: mode}, false, "")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -78,12 +78,9 @@ With no ready enabled partner, the run stays limited.
 Under the plan policy, automatic carry-on partners are limited to claude, codex and agy; gemini and opencode can still be run by name.
 An opted-in local api endpoint comes after all of them (see
 [A local model as the last partner](#a-local-model-as-the-last-partner)).
-`--no-switch` still disables carry-on. A limited run with
-retrieval on is not carried on when its chain's latest retrieval pin was recorded on
-another backend than the partner (usually the limited one): the partner would resolve
-a new knowledge version, so the run stays limited and hrn prints the refusal, naming
-the pinned run and version (see
-[Continuing a run](#continuing-a-run)).
+`--no-switch` disables switching to a carry-on partner. If its backend is still limited,
+a retrieval-pinned carry-on waits for that backend's reset if `wait_limit` covers it,
+or stays limited and names the pin and limit.
 
 Agy runs with `GEMINI_API_KEY`, `GOOGLE_API_KEY`, and `GOOGLE_GENAI_USE_VERTEXAI` withheld, including with `--allow-dangerous` and `--inherit-env`, so it uses its plan login. The run names any it withheld (never the value).
 
@@ -581,8 +578,9 @@ the message gives one. Then:
   partner's sooner one. Without one, or when the reset is further off, it is not started
   and says why ("codex is at its usage limit until ...; staying on codex to keep its
   retrieval pin; not started"). `--no-switch` (field `no_switch`) starts it there anyway,
-  for a limit that may have lifted. A batch task with retrieval on is not moved either: it
-  fails, naming the pin.
+  for a limit that may have lifted. Pinned continuations and batch tasks with retrieval on
+  also wait for their own backend's reset if `wait_limit` covers it, or stop and name the
+  pin and limit. A pinned continuation that names or resumes a specific account waits for that account.
 - Under the plan policy, nothing moves automatically to `api`, which is billed per token, unless its endpoint is
   opted in as local (below). Without preferences, gemini, opencode and agy are not partners either.
   Under the plan policy, with a preference, the enabled installed plan backends stand in,
@@ -593,8 +591,8 @@ the message gives one. Then:
   is limited: for the soonest reset that `limits.json` remembers, if it is within D, then
   the run starts once on that backend. A run that would start on a limited backend waits
   before it starts; a run that ends `limited` waits and is carried on by a follow-up run, as
-  above, on the backend that reset. A run with `--no-switch`, `--account` or `--continue`
-  does not wait before it starts: it starts, ends `limited`, and only then waits. With
+  above, on the backend that reset. With `--no-switch`, or with `--account` or
+  `--continue` on a run without a retrieval pin, any wait comes after a limited result. With
   `--no-switch` or `--account` that wait is only for the run's own backend and account,
   never another account's or the partner's sooner reset. A run with a retrieval pin waits
   only for its own backend, since the pin cannot move to the partner.

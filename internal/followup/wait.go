@@ -100,8 +100,10 @@ func (s WaitScope) soonest(now time.Time, spent Spent) Reset {
 		return Reset{Backend: s.Backend, Account: s.Account, Until: limits.UntilAccount(s.Backend, s.Account, now)}
 	}
 	var others []string
-	if other := Partner(s.Backend, now, spent); s.Partner && other != "" && other != s.Backend {
-		others = append(others, other)
+	if s.Partner {
+		if other := Partner(s.Backend, now, spent); other != "" && other != s.Backend {
+			others = append(others, other)
+		}
 	}
 	return soonest(now, s.Backend, spent, others...)
 }
@@ -204,15 +206,10 @@ func ChooseWaiting(backend, retrieval string) (pick, why string, bothOut bool) {
 		meant = resolve.DefaultBackendNameIn(runlog.Home())
 	}
 	keep := ""
-	now := time.Now()
 	if RetrievalOn(retrieval) {
-		keep = "to keep its retrieval pin"
-		p, _ := resolve.BackendPreferences(runlog.Home())
-		if gone := backendOut(p, meant, now, nil); gone != "" {
-			return backend, gone + "; staying on " + meant + " " + keep, true
-		}
+		keep = retrievalKeep
 	}
-	pick, why, bothOut = PickKeeping(meant, now, nil, keep)
+	pick, why, bothOut = PickKeeping(meant, time.Now(), nil, keep)
 	if pick == meant {
 		pick = backend
 	}
