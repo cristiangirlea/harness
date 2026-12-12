@@ -208,7 +208,11 @@ func (h *HTTPHandler) serve(w http.ResponseWriter, r *http.Request, rc *http.Res
 	stopAfter := context.AfterFunc(h.ctx, cancel)
 	defer stopAfter()
 	key := idKey(m.ID)
-	if err := sess.start(key, cancel); err != nil {
+	// Serialize call registration and completion with eviction so the chosen session stays eligible.
+	h.mu.Lock()
+	err := sess.start(key, cancel)
+	h.mu.Unlock()
+	if err != nil {
 		if errors.Is(err, errSessionEnded) {
 			http.Error(w, "unknown session", http.StatusNotFound)
 			return
@@ -216,7 +220,11 @@ func (h *HTTPHandler) serve(w http.ResponseWriter, r *http.Request, rc *http.Res
 		writeRPCError(w, m.ID, CodeInvalidRequest, err.Error())
 		return
 	}
-	defer sess.finish(key)
+	defer func() {
+		h.mu.Lock()
+		sess.finish(key)
+		h.mu.Unlock()
+	}()
 
 	var out httpOut
 	c := &codec{}
@@ -401,46 +409,42 @@ func (h *HTTPHandler) newSession() (string, *httpSession) {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	id := hex.EncodeToString(b[:])
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	now := time.Now()
 	s := &httpSession{state: newConnState(), used: now, inflight: map[string]context.CancelFunc{}}
-	var gone []*httpSession
-	h.mu.Lock()
 	var oldestID string
 	var oldest time.Time
+	var oldestActive bool
 	for sid, other := range h.sessions {
-		used, live := other.lastUse(now)
+		used, active, live := other.lastUse(now)
 		if !live {
 			delete(h.sessions, sid)
-			gone = append(gone, other)
+			other.end()
 			continue
 		}
-		if oldestID == "" || used.Before(oldest) {
-			oldestID, oldest = sid, used
+		if oldestID == "" || oldestActive && !active || oldestActive == active && used.Before(oldest) {
+			oldestID, oldest, oldestActive = sid, used, active
 		}
 	}
 	if len(h.sessions) >= maxHTTPSessions {
-		gone = append(gone, h.sessions[oldestID])
+		h.sessions[oldestID].end()
 		delete(h.sessions, oldestID)
 	}
 	h.sessions[id] = s
-	h.mu.Unlock()
-	for _, g := range gone {
-		g.end()
-	}
 	return id, s
 }
 
 // session finds a live session and marks it used; an idle one past httpSessionIdle is ended.
 func (h *HTTPHandler) session(id string) *httpSession {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	s := h.sessions[id]
 	if s != nil && !s.touch(time.Now()) {
 		delete(h.sessions, id)
-		h.mu.Unlock()
 		s.end()
 		return nil
 	}
-	h.mu.Unlock()
 	return s
 }
 
@@ -462,16 +466,17 @@ func (h *HTTPHandler) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *httpSession) lastUse(now time.Time) (time.Time, bool) {
+func (s *httpSession) lastUse(now time.Time) (used time.Time, active, live bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.used, !s.ended && now.Sub(s.used) <= httpSessionIdle
+	active = len(s.inflight) != 0
+	return s.used, active, !s.ended && (active || now.Sub(s.used) <= httpSessionIdle)
 }
 
 func (s *httpSession) touch(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended || now.Sub(s.used) > httpSessionIdle {
+	if s.ended || len(s.inflight) == 0 && now.Sub(s.used) > httpSessionIdle {
 		return false
 	}
 	s.used = now
@@ -506,6 +511,7 @@ func (s *httpSession) start(key string, cancel context.CancelFunc) error {
 func (s *httpSession) finish(key string) {
 	s.mu.Lock()
 	delete(s.inflight, key)
+	s.used = time.Now()
 	s.mu.Unlock()
 }
 
