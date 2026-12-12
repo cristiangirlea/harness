@@ -22,6 +22,9 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   then implements against that plan, cannot change the planned test files without failing the
   task, and retries start again from the plan. `hrn batch show` and `hrn flow` show the plan
   step; `"plan": {"off": true}` skips it for one task.
+- `hrn backends` lists each remembered model limit under its backend ("Fable limit until …"),
+  and the MCP `backends` tool returns them as `model_limits`. A limited run's `result.json` names
+  the model in `limit_model` when the limit message names one.
 
 ### Changed
 
@@ -43,6 +46,15 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   the partner backend when its own backend is at a remembered usage limit, where it lost its model
   and failed retrieval. With `--wait-limit` (`wait_limit`) it waits for its own backend's reset;
   otherwise it is not started and says why. `--no-switch` starts it there anyway.
+- A usage limit that names a model ("You've hit your Fable limit") now holds back only work on
+  that model, and unnamed work when the limited run named no model. Before, it held back the whole
+  backend until the reset, so runs on its other models moved to the partner.
+- Continuations, carry-ons after a limited result and batch tasks with a retrieval pin now wait
+  for their own backend's reset under `--wait-limit` (`wait_limit`), instead of moving to a ready
+  partner and being refused there. Without a wait they stop with a reason that names the pin and
+  the limit. A `no_switch` batch task still goes on to its next retry entry.
+- `hrn mcp --http` no longer ends a session that has a call running on it when the session's idle
+  time passes, or when the session cap evicts one; an idle session goes before a busy one.
 
 ## [0.2.0] - 2026-11-26
 

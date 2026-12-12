@@ -297,6 +297,19 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-12: #1017, a limit that names a model is remembered for that model only (PR #1046).
+  `limits.json` keys it as `backend[@account]#model`; a limit hit by a run that named no model
+  also holds back unnamed runs. A word before "limit" counts as a model only when capitalised and
+  not a plan word, so an unknown wording errs towards a model limit rather than blocking the whole
+  backend. Old `limits.json` files load as plan-wide entries.
+- 2026-12-12: #1034, pinned work waits for its own backend's reset (PR #1045). `PickKeeping`
+  keeps a pinned backend at a remembered limit instead of picking the partner, so continuations,
+  carry-ons and batch tasks wait under `wait_limit` or stop naming the pin. A `no_switch` batch
+  task keeps its old flow (its next retry entry), and the continuation wait shares one budget with
+  the carry-on wait after it.
+- 2026-12-12: #1040, `hrn mcp --http` keeps a session alive while a call runs on it (PR #1044).
+  The idle sweep skips busy sessions, and at the session cap the oldest idle session is evicted
+  before a busy one; the oldest busy one goes only when every session is busy.
 - 2026-12-11: #1041, a local Agent2Agent subset as `hrn a2a` (PR #1042): a fixture, one run's
   status over loopback and a one-turn read-only text review by Claude, locally or over SSH. Starting
   real runs through A2A on a named backend is left out: it would turn a read-only channel into
