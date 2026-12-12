@@ -373,6 +373,9 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	waits := followup.NewBudget(time.Duration(opts.WaitLimit))
 	if *continueID != "" {
 		req := followup.Request{RunID: *continueID, Backend: backend, Account: *account, Retrieval: opts.Retrieval, RetrievalRevision: opts.RetrievalRevision, RetrievalTenant: opts.RetrievalTenant, RetrievalProject: opts.RetrievalProject, RetrievalVersion: opts.RetrievalVersion, RetrievalRefresh: *retrievalRefresh, Fresh: *fresh, Resume: *resume || (set["fresh"] && !*fresh)}
+		if set["m"] || set["model"] {
+			req.Model = opts.Model // the limit check weighs the model this run asks for
+		}
 		chosen, reason, scope, err := followup.ChooseContinuation(req, opts.NoSwitch, "--fresh")
 		if err != nil {
 			return 2, err

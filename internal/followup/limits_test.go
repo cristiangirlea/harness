@@ -286,6 +286,63 @@ func TestAfterKeepsTheRetrievalPinAtAUsageLimit(t *testing.T) {
 	}
 }
 
+func TestAPinnedCarryOnWaitsForItsModelLimit(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	slept := fakeSleep(t)
+	prev := agent.Task{Prompt: "fix the bug", Dir: t.TempDir(), Options: agent.Options{Model: "spark-1", Retrieval: "required", WaitLimit: agent.Duration(2 * time.Hour)}}
+	rec, err := runlog.Create("codex", prev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Session: "saved", LimitModel: "Spark", LimitResets: time.Now().Add(time.Hour).Truncate(time.Second),
+		Retrieval: &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}
+	if err := rec.Close(res); err != nil {
+		t.Fatal(err)
+	}
+	next, why, err := After(rec.ID(), "codex", prev, res, Waits{})
+	if err != nil || next == nil || next.To != "codex" || !next.Until.Equal(res.LimitResets) {
+		t.Fatalf("next=%+v why=%q err=%v, want a wait for the Spark reset on codex", next, why, err)
+	}
+	if err := next.Wait(context.Background()); err != nil || len(*slept) != 1 || next.Plan.Backend != "codex" {
+		t.Fatalf("err=%v slept=%v plan=%q, want one wait followed by codex", err, *slept, next.Plan.Backend)
+	}
+}
+
+func TestAPinnedResumeOnALimitedAccountWaitsForItsModel(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	standIn(t, true, true)
+	p := prefs.Prefs{Accounts: map[string][]prefs.Account{"codex": {
+		{Name: "limited", Home: t.TempDir()}, {Name: "ready", Home: t.TempDir()},
+	}}}
+	if err := prefs.Save(runlog.Home(), p); err != nil {
+		t.Fatal(err)
+	}
+	prev := agent.Task{Dir: t.TempDir(), Options: agent.Options{Model: "spark-1"}}
+	rec, err := runlog.Create("codex", prev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := agent.Result{Backend: "codex", Status: agent.StatusLimited, Session: "saved", Account: "limited",
+		LimitModel: "Spark", LimitResets: time.Now().Add(time.Hour),
+		Retrieval: &retrieval.Record{Mode: "required", Scope: retrieval.Scope{Backend: "codex"}, Packet: &retrieval.Packet{VersionID: "kv-7"}}}
+	if err := rec.Close(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := Note("codex", res, "spark-1"); err != nil {
+		t.Fatal(err)
+	}
+	_, why, scope, err := ChooseContinuation(Request{RunID: rec.ID(), Resume: true}, false, "--fresh")
+	if err != nil || scope != (WaitScope{Backend: "codex", Account: "limited", Model: "spark-1", Pinned: true}) || !strings.Contains(why, "retrieval pin") {
+		t.Fatalf("why=%q scope=%+v err=%v, want a pinned wait for spark-1 on the limited account", why, scope, err)
+	}
+	if scope.soonest(time.Now(), nil).Until.IsZero() {
+		t.Error("the scope finds no reset for the account's model limit")
+	}
+}
+
 func TestPinnedResumeAtAnAccountLimitOffersFresh(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	t.Setenv("HRN_SERVER_URL", "")

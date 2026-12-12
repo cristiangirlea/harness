@@ -365,6 +365,39 @@ func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
 	}
 }
 
+func TestAPinnedContinuationOnAnotherModelDoesNotWaitForTheModelLimit(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	t.Setenv(tools.GuardedVar, "")
+	standIn(t)
+	slept := fakeWait(t)
+	var models []string
+	agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
+		models = append(models, task.Model)
+		return agent.Result{Status: agent.StatusOK, Final: "finished"}
+	}}})
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir, Options: agent.Options{Model: "spark-1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(agent.Result{Backend: "codex", Model: "spark-1", Status: agent.StatusOK, Session: "saved",
+		Retrieval: &retrieval.Record{Mode: "optional", Packet: &retrieval.Packet{VersionID: "v-1"},
+			Scope: retrieval.Scope{Backend: "codex", Model: "m-1", TenantID: "t", ProjectID: "p", Revision: strings.Repeat("a", 40)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.NoteAccount("codex", "", agent.Result{Status: agent.StatusLimited, LimitModel: "Spark", LimitResets: time.Now().Add(time.Hour)}, "spark-1"); err != nil {
+		t.Fatal(err)
+	}
+	code, err := cmdRun([]string{"--continue", first.ID(), "--resume", "--mode", "auto", "--wait-limit", "2h", "-m", "other-1", "go on"})
+	if code != 0 || err != nil || len(*slept) != 0 || len(models) != 1 || models[0] != "other-1" {
+		t.Fatalf("code=%d err=%v slept=%v models=%q, want other-1 to continue without waiting for Spark", code, err, *slept, models)
+	}
+}
+
 func TestContinuingALimitedBackendGoesToTheOtherOne(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t)

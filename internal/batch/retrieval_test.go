@@ -290,6 +290,47 @@ func TestRetrievalBatchWaitsForItsOwnUsageLimit(t *testing.T) {
 	}
 }
 
+func TestRetrievalBatchWaitsForItsOwnModelLimit(t *testing.T) {
+	for _, limitedResult := range []bool{false, true} {
+		t.Run(fmt.Sprintf("limited result %t", limitedResult), func(t *testing.T) {
+			dir := initRepo(t)
+			standIn(t)
+			t.Setenv("HRN_SERVER_URL", "")
+			retrievalServer(t, nil)
+			slept := fakeWait(t)
+			limited := agent.Result{Backend: "codex", Status: agent.StatusLimited, LimitModel: "Fixture", LimitResets: time.Now().Add(50 * time.Second)}
+			if !limitedResult {
+				if err := limits.NoteAccount("codex", "", limited, "fixture"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantAttempts := 1
+			if limitedResult {
+				wantAttempts++
+			}
+			calls := 0
+			agent.Register(stub{"codex", func(_ context.Context, task agent.Task) agent.Result {
+				calls++
+				if limitedResult && calls == 1 {
+					return limited
+				}
+				return agent.Result{Backend: "codex", Status: agent.StatusOK, Final: "finished"}
+			}})
+			opts := agent.Options{Model: "fixture", WaitLimit: agent.Duration(2 * time.Minute), Retrieval: "required",
+				RetrievalTenant: "t_fixture", RetrievalProject: "p_fixture", RetrievalRevision: strings.Repeat("a", 40)}
+			res, events := run(t, Spec{Dir: dir, Backend: "codex", Options: opts, Tasks: []Task{{ID: "pinned", Prompt: "answer"}}})
+			tr := res.Tasks[0]
+			if tr.Status != StatusPass || len(tr.Attempts) != wantAttempts || calls != wantAttempts ||
+				len(*slept) != 1 || (*slept)[0] < 50*time.Second+followup.WaitMargin-10*time.Second {
+				t.Fatalf("task=%+v calls=%d slept=%v, want codex to run after its reset", tr, calls, *slept)
+			}
+			if info := eventTexts(events, "info"); !strings.Contains(info, "waiting for codex's usage limit") {
+				t.Errorf("info events = %q, want the wait for codex", info)
+			}
+		})
+	}
+}
+
 func TestRetrievalBatchStaysOnANearlySpentBackend(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
