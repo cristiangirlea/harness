@@ -795,9 +795,10 @@ hrn backends set --only claude,codex,agy,api --local-api http://127.0.0.1:8081
   drop `--local-api`.
 - While it can be used, every `api` run (a carry-on, a run a remembered limit moved, a batch
   attempt or its best-of-k proposals, an eval cell or judge, a `--continue` of a local run,
-  and `-b api` itself) goes to that URL only: no proxy, no redirects, a placeholder key, and
-  `ANTHROPIC_BASE_URL` ignored. `hrn exec` and `hrn feed` keep their own endpoint rules.
-- `hrn backends` and the MCP `backends` tool show `api` as the local endpoint, or why it is
+  an `hrn exec` start, and `-b api` itself) goes to that URL only: no proxy, no redirects, a
+  placeholder key, and `ANTHROPIC_BASE_URL` ignored. The same key refuses an `hrn exec` start
+  with `api`. `hrn exec --worker` and `hrn feed` keep their own loopback `ANTHROPIC_BASE_URL` rule.
+- `hrn backends`, the MCP `backends` tool and the `hrn exec` hello show `api` as the local endpoint, or why it is
   not used; the watch Backends card shows it installed only while it can be used, and
   applying the card keeps the endpoint. `set` without `--local-api` and `reset` remove it;
   without it nothing changes.
