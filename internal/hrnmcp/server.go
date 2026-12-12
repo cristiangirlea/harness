@@ -320,12 +320,12 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if !args.NoSwitch && args.Account == "" && args.ContinueRunID == "" {
 				meant := args.Backend
 				var bothOut bool
-				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, args.Retrieval)
+				args.Backend, routed, bothOut = followup.ChooseWaiting(args.Backend, args.Retrieval, args.Model)
 				// Only its own limit makes a run with retrieval on both out, and it could not carry on elsewhere either.
 				pinned := bothOut && followup.RetrievalOn(args.Retrieval)
 				if bothOut && args.WaitLimit > 0 {
 					def := resolve.DefaultBackendNameIn(runlog.Home())
-					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Partner: !pinned}, nil, waits, func(r followup.Reset) {
+					r, err := followup.WaitFor(ctx, followup.WaitScope{Backend: cmp.Or(meant, def), Model: args.Model, Partner: !pinned}, nil, waits, func(r followup.Reset) {
 						call.Progress(printableNote(routed+"; waiting for "+r.String(), 400))
 					})
 					switch {
@@ -362,6 +362,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if err := preference.Check(args.Backend); err != nil {
 				return text("run: "+err.Error(), nil, true), nil
 			}
+			plan.Model = args.Model
 			b, err := plan.BackendFor(args.Backend)
 			if err != nil {
 				return mcp.CallResult{}, err
@@ -433,7 +434,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			var why string
 			if ctx.Err() == nil {
 				next, why, err = followup.After(rec.ID(), args.Backend, task, res, followup.Waits{Budget: waits, KeepAccount: args.Account != ""})
-			} else if err := followup.Note(args.Backend, res); err != nil {
+			} else if err := followup.Note(args.Backend, res, task.Model); err != nil {
 				notes = append(notes, "the usage-limit reset could not be saved")
 			}
 			if next != nil && next.Waiting != "" {
@@ -492,7 +493,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 				}
 				notes = append(notes, next.Why)
 				// Limited too: remembered, so the next run does not try it first.
-				if err := followup.Note(next.To, res); err != nil {
+				if err := followup.Note(next.To, res, next.Task.Model); err != nil {
 					notes = append(notes, "the limit was not remembered: "+err.Error())
 				}
 				structured = map[string]any{"run_id": nrec.ID(), "result": res, "limited_run_id": limitedID}
@@ -862,6 +863,12 @@ func backendsTool() mcp.Tool {
 				} else if s := limits.Status(name, now); s != "" {
 					fmt.Fprintf(&b, "  %-9s %s\n", "", s)
 					entry["limited_until"] = limits.Until(name, now)
+				}
+				if modelLimits := limits.ModelLimits(name, now); len(modelLimits) > 0 {
+					for _, limit := range modelLimits {
+						fmt.Fprintf(&b, "  %-9s %s\n", "", limit)
+					}
+					entry["model_limits"] = modelLimits
 				}
 				entry["enabled"] = p.Enabled(name)
 				entry["default"] = name == def

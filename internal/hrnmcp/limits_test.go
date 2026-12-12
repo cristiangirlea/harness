@@ -397,6 +397,39 @@ type forkingScripted struct{ scripted }
 
 func (forkingScripted) ForksSessions() bool { return true }
 
+func TestRunToolPinnedContinuationOnAnotherModelDoesNotWaitForTheModelLimit(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := connect(t, dir)
+	t.Setenv("HRN_SERVER_URL", "")
+	t.Setenv(tools.GuardedVar, "")
+	standIn(t)
+	slept := fakeWait(t)
+	var models []string
+	agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
+		models = append(models, task.Model)
+		return agent.Result{Status: agent.StatusOK, Final: "finished"}
+	}}})
+	first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir, Options: agent.Options{Model: "spark-1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(agent.Result{Backend: "codex", Model: "spark-1", Status: agent.StatusOK, Session: "saved",
+		Retrieval: &retrieval.Record{Mode: "optional", Packet: &retrieval.Packet{VersionID: "v-1"},
+			Scope: retrieval.Scope{Backend: "codex", Model: "m-1", TenantID: "t", ProjectID: "p", Revision: strings.Repeat("a", 40)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.NoteAccount("codex", "", agent.Result{Status: agent.StatusLimited, LimitModel: "Spark", LimitResets: time.Now().Add(time.Hour)}, "spark-1"); err != nil {
+		t.Fatal(err)
+	}
+	res := s.call(t, "run", `{"prompt":"go on","mode":"auto","fresh":false,"model":"other-1","wait_limit":"2h","continue_run_id":"`+first.ID()+`"}`)
+	if res.IsError || len(*slept) != 0 || len(models) != 1 || models[0] != "other-1" {
+		t.Fatalf("slept %v models %q; want other-1 to continue without waiting for Spark: %s", *slept, models, res.Text())
+	}
+}
+
 func TestRunToolPinnedContinuationAtARememberedLimit(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -509,7 +542,7 @@ func TestRunToolCarriesOnOnTheLocalAPIWhenEveryPlanIsLimited(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	// The first call carries a limited codex run on; the second starts on api, codex's limit remembered.
 	for i, want := range []string{"codex", ""} {
 		res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","mode":"auto"}`)
@@ -567,7 +600,7 @@ func TestRunToolRefusesToContinueALocalRunOnAKey(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	res := s.call(t, "run", `{"prompt":"fix it","backend":"codex","mode":"auto"}`)
 	id, _ := res.StructuredContent.(map[string]any)["run_id"].(string)
 	if rec, err := runlog.Load(id); err != nil || rec.Backend != "api" {
@@ -603,7 +636,7 @@ func TestRunToolRoutesOrRefusesALimitedContinuationAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := limits.NoteAccount("codex", "team-a", limited); err != nil {
+	if err := limits.NoteAccount("codex", "team-a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := func(fresh bool) (mcp.CallResult, error) {

@@ -191,8 +191,9 @@ not stop the run.
 model after applying the continuation plan, including any inherited model; `accepted.requested.model`
 reports the same value. `resolved_model` is what the backend reported running (empty when it did not say).
 `status` is one of `ok`, `error`, `refused`, `max_turns`, `timeout`, `budget`, `canceled` and
-`limited`. `limited` means a claude, codex or agy plan reached its usage limit; `limit_resets` says
-when it lifts, when the CLI said so. exec does not carry a limited run on to another backend, as
+`limited`. A `limited` result means a claude, codex or agy run reached a usage limit.
+The result includes `limit_resets` when the CLI reports a reset time and `limit_model` when
+its message names a model. exec does not carry a limited run on to another backend, as
 `hrn run` does: the supervisor decides. A caller treats a status it does not know as not ok.
 `record_error` is set when the run record is incomplete. hrn exits 0 after `result`, whatever the
 task's own status: the status is in the line.

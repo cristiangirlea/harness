@@ -23,6 +23,29 @@ import (
 	"github.com/cristiangirlea/harness/internal/tools"
 )
 
+func TestBackendsShowsModelLimits(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	standIn(t)
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	for _, hit := range []struct {
+		model string
+		until time.Time
+	}{{"Fable", reset}, {"Opus", now.Add(-time.Hour)}} {
+		if err := limits.Note("claude", agent.Result{Status: agent.StatusLimited, LimitModel: hit.model, LimitResets: hit.until}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return cmdBackends(nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Fable limit until " + reset.Local().Format("Jan 2 15:04")
+	if got := string(out); !strings.Contains(got, want) || strings.Contains(got, "Opus limit") || strings.Contains(got, "at its usage limit") {
+		t.Errorf("want %q alone in the limit listing, got:\n%s", want, got)
+	}
+}
+
 // scripted is a backend whose answer a test chooses.
 type scripted struct {
 	name string
@@ -342,6 +365,39 @@ func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
 	}
 }
 
+func TestAPinnedContinuationOnAnotherModelDoesNotWaitForTheModelLimit(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	t.Setenv("HRN_SERVER_URL", "")
+	t.Setenv(tools.GuardedVar, "")
+	standIn(t)
+	slept := fakeWait(t)
+	var models []string
+	agent.Register(forkingScripted{scripted{"codex", func(task agent.Task) agent.Result {
+		models = append(models, task.Model)
+		return agent.Result{Status: agent.StatusOK, Final: "finished"}
+	}}})
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir, Options: agent.Options{Model: "spark-1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(agent.Result{Backend: "codex", Model: "spark-1", Status: agent.StatusOK, Session: "saved",
+		Retrieval: &retrieval.Record{Mode: "optional", Packet: &retrieval.Packet{VersionID: "v-1"},
+			Scope: retrieval.Scope{Backend: "codex", Model: "m-1", TenantID: "t", ProjectID: "p", Revision: strings.Repeat("a", 40)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.NoteAccount("codex", "", agent.Result{Status: agent.StatusLimited, LimitModel: "Spark", LimitResets: time.Now().Add(time.Hour)}, "spark-1"); err != nil {
+		t.Fatal(err)
+	}
+	code, err := cmdRun([]string{"--continue", first.ID(), "--resume", "--mode", "auto", "--wait-limit", "2h", "-m", "other-1", "go on"})
+	if code != 0 || err != nil || len(*slept) != 0 || len(models) != 1 || models[0] != "other-1" {
+		t.Fatalf("code=%d err=%v slept=%v models=%q, want other-1 to continue without waiting for Spark", code, err, *slept, models)
+	}
+}
+
 func TestContinuingALimitedBackendGoesToTheOtherOne(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t)
@@ -544,7 +600,7 @@ func TestRunCarriesOnOnTheLocalAPIWhenEveryPlanIsLimited(t *testing.T) {
 	if err := prefs.Save(runlog.Home(), prefs.Prefs{EnabledNames: []string{"codex", "claude", "api"}, LocalAPI: srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)})
+	_ = followup.Note("claude", agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}, "")
 	code, err := cmdRun([]string{"-b", "codex", "-C", t.TempDir(), "--mode", "auto", "fix", "it"})
 	if code != 0 || err != nil {
 		t.Fatalf("code=%d err=%v: the local carry-on finished", code, err)
@@ -603,7 +659,7 @@ func TestRunRoutesOrRefusesALimitedContinuationAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	limited := agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}
-	if err := limits.NoteAccount("claude", "team-a", limited); err != nil {
+	if err := limits.NoteAccount("claude", "team-a", limited, ""); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--continue", rec.ID(), "finish"}
@@ -735,7 +791,7 @@ func TestARetrievalPinnedRunIsRefusedWhenNoWaitCanStartIt(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, a := range []string{"a", "b"} {
-					if err := limits.NoteAccount("codex", a, limited); err != nil {
+					if err := limits.NoteAccount("codex", a, limited, ""); err != nil {
 						t.Fatal(err)
 					}
 				}

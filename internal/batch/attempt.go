@@ -44,8 +44,10 @@ type attemptPlan struct {
 	hide []string
 	// Another backend's attempt looks up its fallback row by the first choice's purpose.
 	firstRoute *runlog.RoutedBy
-	backoff    time.Duration
-	planned    bool
+	// The model the loop worked out for modelBackend, so the route table is read once per attempt.
+	modelBackend, model, effort string
+	backoff                     time.Duration
+	planned                     bool
 }
 
 // An attempt that errs before any gate is retried on its backend after a doubling delay, a few times at most.
@@ -58,7 +60,7 @@ const (
 var (
 	maxBackoffs       = 3
 	backoffSleep      = followup.Sleep
-	backendForAccount = followup.BackendFor
+	backendForAccount = followup.Plan.BackendFor
 )
 
 const (
@@ -374,15 +376,16 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				continue
 			}
 		}
+		model, effort, routedBy := plan.modelFor(name, opts)
 		if !opts.NoSwitch && atReset == nil && retryOn == nil {
 			keep := ""
 			if retrievalOn(opts) {
 				keep = "to keep its retrieval pin"
 			}
-			pick, why, bothOut := followup.PickKeeping(name, time.Now(), spent, keep)
+			pick, why, bothOut := followup.PickKeeping(name, model, time.Now(), spent, keep)
 			if bothOut && opts.WaitLimit > 0 {
 				// A retrieval pin binds the task to its backend, so only that backend's reset is worth a wait.
-				r, err := s.waitForReset(followup.WaitScope{Backend: name, Partner: !retrievalOn(opts)}, why, spent, budget)
+				r, err := s.waitForReset(followup.WaitScope{Backend: name, Model: model, Partner: !retrievalOn(opts)}, why, spent, budget)
 				switch {
 				case err == nil:
 					pick, why, bothOut, atReset = r.Backend, why+"; waited for "+r.String(), false, &r
@@ -405,6 +408,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			}
 			if pick != name {
 				plan.switchedFrom, name = name, pick
+				model, effort, routedBy = plan.modelFor(name, opts)
 				plan.freshAccount = false
 				s.decide(flow.StatusOK, why)
 				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: why})
@@ -419,9 +423,9 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 		case retryOn != nil:
 			b = retryOn
 		case atReset != nil && atReset.Account != "":
-			b, err = backendForAccount(name, atReset.Account)
+			b, err = backendForAccount(followup.Plan{Account: atReset.Account, Model: model}, name)
 		default:
-			b, err = spent.Backend(name)
+			b, err = spent.Backend(name, model)
 		}
 		if err != nil {
 			return s.fail(err)
@@ -544,6 +548,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			at.Lean = agent.Bool(true) // lean by default in a batch
 		}
 		plan.number = len(s.tr.Attempts) + 1
+		plan.modelBackend, plan.model, plan.effort, plan.routedBy = name, model, effort, routedBy
 		plan.reason = attemptReason(append(slices.Clone(s.tr.Attempts), Attempt{Backend: name, Continued: plan.continued, SwitchedFrom: plan.switchedFrom, Backoff: agent.Duration(plan.backoff)}), len(s.tr.Attempts))
 		out, err := runAttempt(s.ctx, b, s.t.ID, at, plan, expect, guard, gates, s.fw, s.notify, report, s.spec.NoTurnDefault)
 		s.tr.Attempts = append(s.tr.Attempts, out.att)
@@ -600,8 +605,8 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			continue
 		}
 		if att := out.att; att.Result.Status == agent.StatusLimited {
-			spent.Mark(att.Backend, att.Result.Account)
-			if err := followup.Note(att.Backend, att.Result); err != nil {
+			spent.MarkLimit(att.Backend, out.model, att.Result)
+			if err := followup.Note(att.Backend, att.Result, out.model); err != nil {
 				text := "the usage-limit reset could not be saved"
 				s.decide(flow.StatusOK, text)
 				s.notify(Event{Task: s.t.ID, Kind: "switch", Text: text})
@@ -630,7 +635,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 				if why != "" {
 					reason += "; " + why
 				}
-				scope := followup.WaitScope{Backend: att.Backend, Account: att.Result.Account, Pinned: opts.NoSwitch, Partner: !opts.NoSwitch && !pinned}
+				scope := followup.WaitScope{Backend: att.Backend, Account: att.Result.Account, Model: out.model, Pinned: opts.NoSwitch, Partner: !opts.NoSwitch && !pinned}
 				r, err := s.waitForReset(scope, reason, spent, budget)
 				switch {
 				case err == nil:
@@ -883,11 +888,23 @@ func runBestOfK(ctx context.Context, spec *Spec, batchID string, kept *keptSlots
 }
 
 type attemptOutcome struct {
+	model        string
 	att          Attempt
 	commit       string // empty when the agent changed nothing
 	pass         bool   // the run finished and every gate exited 0
 	keepWorktree bool   // releasing a slot would move HEAD away from the agent's work
 	noWork       bool   // the agent moved no commit and left the tree clean, so a replay loses nothing
+}
+
+func (plan attemptPlan) modelFor(backend string, opts agent.Options) (string, string, *runlog.RoutedBy) {
+	model := opts.Model
+	if plan.switchedFrom != "" && plan.switchedFrom != backend {
+		model = ""
+	}
+	if backend != plan.chosenFor {
+		return resolve.Fallback(plan.firstRoute, backend, runlog.Home())
+	}
+	return model, opts.Effort, plan.routedBy
 }
 
 // runAttempt's returned error aborts the whole task; a failed run or gate is reported in the outcome instead.
@@ -905,12 +922,10 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 		}
 	}()
 	task.ChildEnv = env
-	if plan.switchedFrom != "" && plan.switchedFrom != b.Name() {
-		task.Model = "" // the model named for the other backend means nothing here
+	if plan.modelBackend != b.Name() {
+		plan.model, plan.effort, plan.routedBy = plan.modelFor(b.Name(), task.Options)
 	}
-	if b.Name() != plan.chosenFor {
-		task.Model, task.Effort, plan.routedBy = resolve.Fallback(plan.firstRoute, b.Name(), runlog.Home())
-	}
+	task.Model, task.Effort = plan.model, plan.effort
 
 	turnDefault := !noTurnDefault && resolve.ApplyTurnDefault(&task, b.Name())
 	route := ""
@@ -1073,7 +1088,7 @@ func runAttempt(ctx context.Context, b agent.Backend, id string, task agent.Task
 		fw.Emit(flow.Event{Step: as + "/commit", Parent: as, Kind: flow.KindCommit, Task: id, Attempt: plan.number, Status: flow.StatusOK, Text: firstOf(sha, note)})
 	}
 	fw.Emit(flow.Event{Step: as, Parent: TaskStep(id), Kind: flow.KindAttempt, Task: id, Attempt: plan.number, Status: attemptStatus(att), Reason: attemptEndReason(att), Text: firstLineOf(att.Result.Error)})
-	return attemptOutcome{att: att, commit: sha, pass: pass, noWork: noWork}, nil
+	return attemptOutcome{att: att, commit: sha, pass: pass, noWork: noWork, model: task.Model}, nil
 }
 
 // installed says whether b can start at all; a missing CLI does not come back after a backoff.
