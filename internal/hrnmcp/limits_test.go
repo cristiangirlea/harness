@@ -398,7 +398,10 @@ type forkingScripted struct{ scripted }
 func (forkingScripted) ForksSessions() bool { return true }
 
 func TestRunToolPinnedContinuationAtARememberedLimit(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := connect(t, dir)
 	t.Setenv("HRN_SERVER_URL", "")
 	t.Setenv(tools.GuardedVar, "")

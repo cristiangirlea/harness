@@ -279,7 +279,11 @@ func TestPinnedContinuationAtARememberedLimit(t *testing.T) {
 				}
 				return agent.Result{Status: agent.StatusOK, Final: "finished"}
 			}}})
-			first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: t.TempDir()}, nil)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, err := runlog.Create("codex", agent.Task{Prompt: "first", Dir: dir}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
