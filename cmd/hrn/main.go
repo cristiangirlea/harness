@@ -63,6 +63,7 @@ Usage:
   ` + proposeUsage + `
                                  draft project knowledge from successful runs
   hrn retrieval fixture|compare [flags]
+  hrn retrieval pack --adamap ABSOLUTE_PATH --sha256 HEX
                                  compare saved evidence without model calls
   hrn version                     print the hrn version, Go version and commit
   hrn update [--main | --ref REF | --file PATH] [--dry-run] [--rollback]

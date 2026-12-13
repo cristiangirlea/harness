@@ -24,7 +24,10 @@ import (
 
 func runRetrieval(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: hrn retrieval fixture|compare [--manifest file --samples file --baseline-preparation file --candidate-preparation file --reuse N --runs --json]; hrn retrieval samples --manifest FILE --eval ID[:OFFSET] [--eval ...]; hrn retrieval corpus-digest FILE")
+		return fmt.Errorf("usage: hrn retrieval fixture|compare [--manifest file --samples file --baseline-preparation file --candidate-preparation file --reuse N --runs --json]; hrn retrieval samples --manifest FILE --eval ID[:OFFSET] [--eval ...]; hrn retrieval corpus-digest FILE; " + packUsage)
+	}
+	if args[0] == "pack" {
+		return runRetrievalPack(args[1:], out)
 	}
 	if args[0] == "samples" {
 		return runRetrievalSamples(args[1:], out)
@@ -104,7 +107,7 @@ func runRetrieval(args []string, out io.Writer) error {
 
 func runRetrievalCorpusDigest(args []string, out io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: hrn retrieval corpus-digest FILE")
+		return fmt.Errorf("usage: hrn retrieval corpus-digest FILE; " + packUsage)
 	}
 	var corpus map[string]json.RawMessage
 	if err := readRetrievalJSON(args[0], &corpus); err != nil {

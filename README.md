@@ -112,6 +112,9 @@ in each condition. Retrieval cut median model tokens per run by 44%. On the 12 r
 retrieval supplied no guide to the answer, the median increase over the paired run without
 retrieval was about 7%. [Pilot results](docs/retrieval-pilot-report.md)
 
+For offline code selection, [`hrn retrieval pack`](docs/retrieval-pack.md)
+checks Go excerpts against a supplied snapshot with a pinned local adamap binary.
+
 ## Status
 
 The latest release is [v0.2.0](https://github.com/cristiangirlea/harness/releases/tag/v0.2.0)
