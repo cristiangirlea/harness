@@ -11,11 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cristiangirlea/harness/internal/nowindow"
 )
 
 func TestRetrievalPackRequiresAnExplicitExecutablePin(t *testing.T) {
@@ -72,15 +71,19 @@ func TestHelperPack(t *testing.T) {
 		os.Exit(4)
 	}
 	switch mode {
-	case "timeout":
+	case "timeout", "stdout":
+		if err := os.WriteFile(os.Getenv("TEST_PACK_STARTED"), []byte("started"), 0600); err != nil {
+			os.Exit(5)
+		}
+		if mode == "stdout" {
+			fmt.Fprint(os.Stdout, strings.Repeat("x", maxPackReply+1))
+		}
 		time.Sleep(2 * time.Minute)
 	case "error":
 		fmt.Fprint(os.Stderr, "private-test")
 		os.Exit(2)
 	case "stderr":
 		fmt.Fprint(os.Stderr, strings.Repeat("x", 8192))
-	case "stdout":
-		fmt.Fprint(os.Stdout, strings.Repeat("x", 2<<20))
 	case "fake":
 		fmt.Fprint(os.Stdout, "private-test")
 		os.Exit(0)
@@ -91,35 +94,51 @@ func TestHelperPack(t *testing.T) {
 
 func helperPack(mode string) func(context.Context, string) *exec.Cmd {
 	return func(ctx context.Context, exe string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestHelperPack$")
-		nowindow.Set(cmd)
-		cmd.Env = []string{"TEST_PACK_MODE=" + mode}
+		cmd := packCommand(ctx, exe)
+		cmd.Args[1] = "-test.run=^TestHelperPack$"
+		cmd.Env = append(cmd.Environ(), "TEST_PACK_MODE="+mode)
 		return cmd
 	}
 }
 
 func TestRetrievalPackVerifiesBeforeWritingAndStopsTheChild(t *testing.T) {
 	t.Setenv("TEST_PACK_PARENT", "private-test")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	args := testPackArgs(t)
+	exe, pin := args[1], args[3]
+	stage := t.TempDir()
+	markers := t.TempDir()
+	for _, key := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(key, stage)
 	}
-	b, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
+	clean := func(t *testing.T) {
+		t.Helper()
+		if files, err := os.ReadDir(stage); err != nil || len(files) != 0 {
+			t.Errorf("staged files remain %v %v", files, err)
+		}
 	}
-	pin := fmt.Sprintf("%x", sha256.Sum256(b))
-	args := []string{"--adamap", exe, "--sha256", pin}
 	for _, mode := range []string{"good", "error", "stdout", "stderr", "fake", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			var out bytes.Buffer
 			ctx := t.Context()
 			if mode == "timeout" {
 				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+				ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
 			}
-			err := retrievalPack(ctx, args, bytes.NewReader(packFixtureJSON(testPackInput())), &out, helperPack(mode))
+			marker := filepath.Join(markers, mode)
+			run := func(ctx context.Context, exe string) *exec.Cmd {
+				cmd := helperPack(mode)(ctx, exe)
+				cmd.Env = append(cmd.Env, "TEST_PACK_STARTED="+marker)
+				return cmd
+			}
+			start := time.Now()
+			err := retrievalPack(ctx, args, bytes.NewReader(packFixtureJSON(testPackInput())), &out, run)
+			if mode == "timeout" || mode == "stdout" {
+				if b, e := os.ReadFile(marker); e != nil || string(b) != "started" || time.Since(start) >= 15*time.Second {
+					t.Fatalf("helper did not start or stop promptly: %v %v", e, err)
+				}
+			}
+			clean(t)
 			if mode == "good" {
 				var got map[string]any
 				if err != nil || json.Unmarshal(out.Bytes(), &got) != nil || !bytes.Equal(packFixtureJSON(got), packFixtureJSON(testPackOutput())) {
@@ -143,6 +162,7 @@ func TestRetrievalPackVerifiesBeforeWritingAndStopsTheChild(t *testing.T) {
 		if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, unexpected); err == nil {
 			t.Fatal("invalid pin accepted")
 		}
+		clean(t)
 	}
 }
 
@@ -215,7 +235,7 @@ func TestRetrievalPackRequiresExactEvidenceAndCoverage(t *testing.T) {
 		data["digest"] = testPackHash(rendered)
 		check(data, false)
 	}
-	for _, status := range []string{"no match", "budget exhausted", "partial", "ambiguous"} {
+	for _, status := range []string{"no match", "budget exhausted", "stale", "partial", "ambiguous"} {
 		data := testPackOutput()
 		data["status"] = status
 		data["rendered"] = ""
@@ -231,9 +251,9 @@ func TestRetrievalPackRequiresExactEvidenceAndCoverage(t *testing.T) {
 	}
 	data := testPackOutput()
 	raw := packFixtureJSON(data)
-	for _, bad := range [][]byte{append([]byte(`{"status":"stale",`), raw[1:]...), bytes.Replace(raw, []byte(`"body":true,`), nil, 1), append(bytes.Clone(raw), raw...), []byte("null")} {
+	for _, bad := range [][]byte{append([]byte(`{"status":"stale",`), raw[1:]...), bytes.Replace(raw, []byte(`"body":true,`), nil, 1), append(bytes.Clone(raw), raw...), []byte("null"), bytes.Replace(raw, []byte(`"body":true`), []byte(`"body":true,"body":true`), 1), append(bytes.Repeat([]byte(" "), maxPackReply+1-len(raw)), raw...)} {
 		if _, ok := req.verified(bad); ok {
-			t.Errorf("accepted malformed reply %s", bad)
+			t.Errorf("accepted malformed reply of %d bytes", len(bad))
 		}
 	}
 	req.Bytes = 1
@@ -272,10 +292,20 @@ func TestRetrievalPackVerifiesAdditionalItemsAndRejectsBadLabels(t *testing.T) {
 	if _, ok := req.verified(packFixtureJSON(data)); !ok {
 		t.Fatal("valid alternatives rejected")
 	}
+	items := data["items"].([]map[string]any)
+	items[0]["id"], items[1]["id"] = items[1]["id"], items[0]["id"]
+	if _, ok := req.verified(packFixtureJSON(data)); ok {
+		t.Error("accepted valid IDs bound to the wrong files")
+	}
+	items[0]["id"], items[1]["id"] = items[1]["id"], items[0]["id"]
 	data["rendered"] = first + "\np.go:2\nRead() string"
 	data["digest"] = testPackHash(data["rendered"].(string))
 	if _, ok := req.verified(packFixtureJSON(data)); ok {
 		t.Fatal("wrong second label accepted")
+	}
+	items[1]["id"], items[1]["path"] = items[0]["id"], items[0]["path"]
+	if _, ok := req.verified(packFixtureJSON(data)); ok {
+		t.Error("accepted duplicate IDs")
 	}
 }
 
@@ -292,12 +322,255 @@ func TestRetrievalPackStopsWaitingForInputOnCancellation(t *testing.T) {
 }
 
 func TestRetrievalPackChecksTheIndexBudgetBeforeLoadingSymbols(t *testing.T) {
-	for _, idx := range []string{strings.Replace(packIndex, `"symbols":`, `"symbols":[],"symbols":`, 1),
+	for _, idx := range []string{
+		packIndex + strings.Repeat(" ", (2<<20)+1-len(packIndex)),
+		`{"extra":` + strings.Repeat("[", 10) + "0" + strings.Repeat("]", 10) + `}`,
+		strings.Replace(packIndex, `"symbols":`, `"symbols":[],"symbols":`, 1),
 		strings.Replace(packIndex, `"symbols":`, `"Symbols":`, 1), strings.Replace(packIndex, `"documents":`, `"documents":[`+strings.Repeat("0,", 65536)+`1],"other":`, 1)} {
 		data := testPackInput()
 		data["index_sha256"], data["index"] = testPackHash(idx), base64.StdEncoding.EncodeToString([]byte(idx))
 		if _, err := readPackInput(packFixtureJSON(data)); err == nil {
 			t.Error("accepted ambiguous or unbounded index")
 		}
+	}
+}
+
+type packSignalWriter struct {
+	io.Writer
+	began chan struct{}
+}
+
+func (w packSignalWriter) Write(p []byte) (int, error) {
+	close(w.began)
+	return w.Writer.Write(p)
+}
+
+type packShortWriter struct{}
+
+func (packShortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestRetrievalPackCancelsBlockedDeliveryAndCleansFirst(t *testing.T) {
+	args := testPackArgs(t)
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	began := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var dir string
+	run := func(ctx context.Context, exe string) *exec.Cmd {
+		dir = filepath.Dir(exe)
+		return helperPack("good")(ctx, exe)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- retrievalPack(ctx, args, bytes.NewReader(packFixtureJSON(testPackInput())), packSignalWriter{writer, began}, run)
+	}()
+	select {
+	case <-began:
+	case err := <-done:
+		t.Fatalf("returned before writing: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("did not start delivery")
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Error("executable still staged at delivery")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Errorf("blocked output: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("failed to cancel blocked write")
+		reader.Close()
+		<-done
+	}
+	for _, sink := range []io.Writer{packShortWriter{}, writer} {
+		reader.Close()
+		if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), sink, run); err == nil {
+			t.Error("output failure accepted")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Error("staged binary remains")
+		}
+	}
+}
+
+func testPackArgs(t *testing.T) []string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--adamap", exe, "--sha256", fmt.Sprintf("%x", sha256.Sum256(b))}
+}
+
+func TestRetrievalPackLeavesReplacedStagingDirectoryAlone(t *testing.T) {
+	parent := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, parent)
+	}
+	var sentinel string
+	replace := func(ctx context.Context, exe string) *exec.Cmd {
+		dir := filepath.Dir(exe)
+		if err := os.Rename(dir, dir+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		sentinel = filepath.Join(dir, "sentinel")
+		if err := os.WriteFile(sentinel, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return helperPack("good")(ctx, exe)
+	}
+	err := retrievalPack(t.Context(), testPackArgs(t), bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, replace)
+	if b, readErr := os.ReadFile(sentinel); err == nil || string(b) != "keep" || readErr != nil {
+		t.Fatalf("replacement was touched: %v %v", err, readErr)
+	}
+}
+
+func TestRetrievalPackRunsFromARelativeTemporaryDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix TMPDIR")
+	}
+	args := testPackArgs(t)
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("staging", 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "staging")
+	if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, helperPack("good")); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir("staging"); err != nil || len(files) != 0 {
+		t.Errorf("unexpected staging contents %v %v", files, err)
+	}
+}
+
+func TestRetrievalCorpusDigestKeepsItsOwnUsage(t *testing.T) {
+	if err := runRetrieval([]string{"corpus-digest"}, io.Discard); err == nil || err.Error() != "usage: hrn retrieval corpus-digest FILE" {
+		t.Errorf("usage changed %v", err)
+	}
+}
+func TestRetrievalPackReportsRequestFailures(t *testing.T) {
+	many := map[string]string{}
+	for i := range 513 {
+		many[fmt.Sprintf("p%d.go", i)] = ""
+	}
+	for _, tc := range []struct {
+		key   string
+		value any
+		want  string
+	}{
+		{"index", nil, "missing index"},
+		{"revision", testPackHash("old"), "stale source"},
+		{"index_sha256", testPackHash("old"), "stale index"},
+		{"sources", map[string]string{"p.go": strings.Repeat("x", 2<<20), "q.go": "y"}, "invalid request"},
+		{"sources", many, "invalid request"},
+	} {
+		data := testPackInput()
+		if tc.value == nil {
+			delete(data, tc.key)
+		} else {
+			data[tc.key] = tc.value
+		}
+		if _, err := readPackInput(packFixtureJSON(data)); err == nil || err.Error() != "retrieval pack: "+tc.want {
+			t.Errorf("%s: got %v, want %s", tc.key, err, tc.want)
+		}
+	}
+}
+
+func TestRetrievalPackPartialAndCompleteItems(t *testing.T) {
+	req, err := readPackInput(packFixtureJSON(testPackInput()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := testPackOutput()
+	items := data["items"].([]map[string]any)
+	verify := func(want bool) {
+		t.Helper()
+		if _, ok := req.verified(packFixtureJSON(data)); ok != want {
+			t.Fatalf("expected valid=%t for %+v", want, data)
+		}
+	}
+	data["status"], data["reason"] = "partial", "test unavailable"
+	verify(true)
+	items[0]["body"] = false
+	verify(false)
+	const signature = "p.go:2\nRead() string"
+	items[0]["from"], items[0]["to"], items[0]["end"] = 16, 29, len(signature)
+	data["rendered"], data["digest"], data["reason"] = signature, testPackHash(signature), "body exceeds budget"
+	verify(true)
+	items[0]["body"] = true
+	verify(false)
+	data["reason"] = "unknown"
+	verify(false)
+	data = testPackOutput()
+	items = data["items"].([]map[string]any)
+	text := packRendered
+	for _, ref := range []struct {
+		id, why string
+		body    bool
+	}{
+		{"p/TestRead().", "referencing test", true},
+		{"p/Reader().", "direct reference", false},
+	} {
+		item := testPackOutput()["items"].([]map[string]any)[0]
+		item["id"], item["reason"], item["body"] = ref.id, ref.why, ref.body
+		req.paths[ref.id] = "p.go"
+		item["start"] = len(text) + 8
+		if ref.body {
+			text += "\n" + packRendered
+		} else {
+			text += "\n" + signature
+			item["from"], item["to"] = 16, 29
+		}
+		item["end"] = len(text)
+		items = append(items, item)
+		data["items"], data["rendered"], data["digest"] = items, text, testPackHash(text)
+		verify(true)
+		item["body"] = !ref.body
+		verify(false)
+		item["body"], item["reason"] = ref.body, "target"
+		verify(false)
+		item["reason"] = ref.why
+	}
+}
+func TestRetrievalPackFailsClosedWhenCleanupCannotFinish(t *testing.T) {
+	args := testPackArgs(t)
+	for _, mode := range []string{"replacement", "extra"} {
+		t.Run(mode, func(t *testing.T) {
+			parent := t.TempDir()
+			for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(key, parent)
+			}
+			var sentinel string
+			run := func(ctx context.Context, exe string) *exec.Cmd {
+				sentinel = filepath.Join(filepath.Dir(exe), "extra")
+				if mode == "replacement" {
+					if err := os.Rename(exe, exe+".old"); err != nil {
+						t.Fatal(err)
+					}
+					sentinel = exe
+				}
+				if err := os.WriteFile(sentinel, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return helperPack("good")(ctx, exe)
+			}
+			var out bytes.Buffer
+			err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), &out, run)
+			if b, readErr := os.ReadFile(sentinel); err == nil || !strings.Contains(err.Error(), "cleanup failed") || out.Len() != 0 || string(b) != "keep" || readErr != nil {
+				t.Fatalf("unexpected cleanup %v %v", err, readErr)
+			}
+		})
 	}
 }

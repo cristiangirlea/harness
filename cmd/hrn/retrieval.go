@@ -107,7 +107,7 @@ func runRetrieval(args []string, out io.Writer) error {
 
 func runRetrievalCorpusDigest(args []string, out io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: hrn retrieval corpus-digest FILE; " + packUsage)
+		return fmt.Errorf("usage: hrn retrieval corpus-digest FILE")
 	}
 	var corpus map[string]json.RawMessage
 	if err := readRetrievalJSON(args[0], &corpus); err != nil {

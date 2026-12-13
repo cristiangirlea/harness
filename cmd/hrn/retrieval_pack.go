@@ -40,7 +40,7 @@ func packCommand(ctx context.Context, exe string) *exec.Cmd {
 }
 
 // The verified copy prevents a path swap between hashing the tool and starting it.
-func copyPackTool(src, dest, pin string) error {
+func (s *packStage) copyTool(src, pin string) error {
 	missing := errors.New("retrieval pack: missing or unreadable local executable")
 	info, err := os.Lstat(src)
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > packMaxBinary ||
@@ -56,9 +56,14 @@ func copyPackTool(src, dest, pin string) error {
 	if err != nil || !os.SameFile(info, opened) {
 		return missing
 	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+	out, err := os.OpenFile(s.exe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
 	if err != nil {
 		return errors.New("retrieval pack: cannot stage executable")
+	}
+	s.binary, err = out.Stat()
+	if err != nil {
+		out.Close()
+		return errors.New("retrieval pack: cannot inspect staged executable")
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, packMaxBinary+1))
@@ -109,24 +114,110 @@ func retrievalPack(parent context.Context, args []string, in io.Reader, out io.W
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "hrn-adamap-*")
+	stdout, err := invokePack(ctx, cancel, args, raw, command)
 	if err != nil {
-		return errors.New("retrieval pack: temporary directory unavailable")
-	}
-	defer os.RemoveAll(dir)
-	exe := filepath.Join(dir, "adamap")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	if err := copyPackTool(args[1], exe, args[3]); err != nil {
 		return err
+	}
+	reply, ok := req.verified(stdout)
+	if !ok {
+		return errors.New("retrieval pack: invalid adamap reply")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The host may stop draining stdout. The one-shot CLI can exit even then.
+	done := make(chan error, 1)
+	go func() {
+		n, err := out.Write(reply)
+		if err != nil || n != len(reply) {
+			err = errors.New("retrieval pack: output failed")
+		}
+		done <- err
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-done:
+		return err
+	}
+}
 
+// The command owns only the staged binary and its empty private directory.
+// Refuse to clean a replacement or to follow a redirected ancestor.
+type packStage struct {
+	dir, exe          string
+	directory, binary os.FileInfo
+}
+
+func (s packStage) owned() bool {
+	resolved, err := filepath.EvalSymlinks(s.dir)
+	if err != nil || resolved != s.dir {
+		return false
+	}
+	info, err := os.Lstat(s.dir)
+	return err == nil && info.IsDir() && os.SameFile(info, s.directory)
+}
+
+func (s packStage) clean() bool {
+	if !s.owned() {
+		return false
+	}
+	if s.binary != nil {
+		root, err := os.OpenRoot(s.dir)
+		if err != nil {
+			return false
+		}
+		current, dirErr := root.Stat(".")
+		base := filepath.Base(s.exe)
+		file, fileErr := root.Lstat(base)
+		removed := dirErr == nil && fileErr == nil && os.SameFile(current, s.directory) && os.SameFile(file, s.binary) && root.Remove(base) == nil
+		if root.Close() != nil || !removed {
+			return false
+		}
+	}
+	return s.owned() && os.Remove(s.dir) == nil
+}
+
+func invokePack(ctx context.Context, cancel context.CancelFunc, args []string, raw []byte, command func(context.Context, string) *exec.Cmd) (result []byte, err error) {
+	unavailable := errors.New("retrieval pack: temporary directory unavailable")
+	root, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return nil, unavailable
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil || strings.HasPrefix(filepath.ToSlash(root), "//") {
+		return nil, unavailable
+	}
+	dir, err := os.MkdirTemp(root, "hrn-adamap-*")
+	if err != nil {
+		return nil, unavailable
+	}
+	stage := packStage{dir: dir, exe: filepath.Join(dir, "adamap")}
+	stage.directory, err = os.Lstat(dir)
+	if err != nil || !stage.directory.IsDir() || filepath.Dir(dir) != root {
+		return nil, unavailable
+	}
+	defer func() {
+		if !stage.clean() {
+			result = nil
+			err = errors.New("retrieval pack: staging cleanup failed")
+		}
+	}()
+	if runtime.GOOS == "windows" {
+		stage.exe += ".exe"
+	}
+	if err := stage.copyTool(args[1], args[3]); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stdout := packOutput{cancel: cancel, limit: maxPackReply}
-	cmd := command(ctx, exe)
+	cmd := command(ctx, stage.exe)
+	binary, err := os.Lstat(stage.exe)
+	if err != nil || !os.SameFile(binary, stage.binary) || !stage.owned() {
+		return nil, unavailable
+	}
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.Stdout = &stdout
@@ -134,30 +225,20 @@ func retrievalPack(parent context.Context, args []string, in io.Reader, out io.W
 	cmd.WaitDelay = time.Second
 	tree, err := tools.StartTree(cmd)
 	if err != nil {
-		return errors.New("retrieval pack: cannot start adamap")
+		return nil, errors.New("retrieval pack: cannot start adamap")
 	}
 	defer tree.Close()
 	if !tree.Contained() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return errors.New("retrieval pack: missing process containment")
+		return nil, errors.New("retrieval pack: missing process containment")
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
-		return errors.New("retrieval pack: adamap rejected the input or failed")
+		return nil, errors.New("retrieval pack: adamap rejected the input or failed")
 	}
-	reply, ok := req.verified(stdout.buf.Bytes())
-	if !ok {
-		return errors.New("retrieval pack: invalid adamap reply")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if n, err := out.Write(reply); err != nil || n != len(reply) {
-		return errors.New("retrieval pack: output failed")
-	}
-	return nil
+	return stdout.buf.Bytes(), nil
 }
