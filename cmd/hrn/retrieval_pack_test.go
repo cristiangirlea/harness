@@ -70,11 +70,13 @@ func TestHelperPack(t *testing.T) {
 	if err != nil || !bytes.Equal(raw, packFixtureJSON(testPackInput())) || os.Getenv("TEST_PACK_PARENT") != "" {
 		os.Exit(4)
 	}
-	switch mode {
-	case "timeout", "stdout":
-		if err := os.WriteFile(os.Getenv("TEST_PACK_STARTED"), []byte("started"), 0600); err != nil {
+	if marker := os.Getenv("TEST_PACK_STARTED"); marker != "" {
+		if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
 			os.Exit(5)
 		}
+	}
+	switch mode {
+	case "timeout", "stdout":
 		if mode == "stdout" {
 			fmt.Fprint(os.Stdout, strings.Repeat("x", maxPackReply+1))
 		}
@@ -586,6 +588,7 @@ func TestRetrievalPackDetectsDirectoryReplacementEvenWithOriginalBinary(t *testi
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, parent)
 	}
+	marker := filepath.Join(parent, "launched")
 	var path string
 	run := func(ctx context.Context, exe string) *exec.Cmd {
 		path = exe
@@ -599,10 +602,15 @@ func TestRetrievalPackDetectsDirectoryReplacementEvenWithOriginalBinary(t *testi
 		if err := os.Rename(filepath.Join(dir+".saved", filepath.Base(exe)), exe); err != nil {
 			t.Fatal(err)
 		}
-		return helperPack("good")(ctx, exe)
+		cmd := helperPack("good")(ctx, exe)
+		cmd.Env = append(cmd.Env, "TEST_PACK_STARTED="+marker)
+		return cmd
 	}
 	var out bytes.Buffer
 	err := retrievalPack(t.Context(), testPackArgs(t), bytes.NewReader(packFixtureJSON(testPackInput())), &out, run)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("launched with a replaced directory")
+	}
 	if _, readErr := os.Stat(path); err == nil || out.Len() != 0 || readErr != nil {
 		t.Fatalf("used a replacement directory %v %v", err, readErr)
 	}
@@ -623,7 +631,6 @@ func TestRetrievalPackResolvesTemporarySymlinksBeforeParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(base)
-	t.Setenv("TMPDIR", "link/..")
 	run := func(ctx context.Context, exe string) *exec.Cmd {
 		want, err := os.Stat(target)
 		if err != nil {
@@ -635,13 +642,26 @@ func TestRetrievalPackResolvesTemporarySymlinksBeforeParent(t *testing.T) {
 		}
 		return helperPack("good")(ctx, exe)
 	}
-	if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, run); err != nil {
-		t.Fatal(err)
+	for _, tmp := range []string{"link/..", link + "/.."} {
+		t.Setenv("TMPDIR", tmp)
+		if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRetrievalPackHelperRequiresOptIn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperPackMain$", "--")
+	cmd.Env = append(cmd.Environ(), "TEST_PACK_MAIN=")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("unrequested pack dispatch: %v", err)
 	}
 }
 
 func TestHelperPackMain(t *testing.T) {
-	if len(os.Args) < 3 || os.Args[2] != "--" {
+	if os.Getenv("TEST_PACK_MAIN") != "1" || len(os.Args) < 3 || os.Args[2] != "--" {
 		return
 	}
 	os.Args = append([]string{"hrn", "retrieval", "pack"}, os.Args[3:]...)
@@ -672,6 +692,7 @@ func TestRetrievalPackCLIExitsWithAFullSharedPipe(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[1], append([]string{"-test.run=^TestHelperPackMain$", "--"}, args...)...)
 	cmd.Stdin = bytes.NewReader(packFixtureJSON(testPackInput()))
+	cmd.Env = append(cmd.Environ(), "TEST_PACK_MAIN=1")
 	cmd.Stdout, cmd.Stderr = writer, writer
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
