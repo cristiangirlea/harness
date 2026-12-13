@@ -180,12 +180,20 @@ func (s packStage) clean() bool {
 
 func invokePack(ctx context.Context, cancel context.CancelFunc, args []string, raw []byte, command func(context.Context, string) *exec.Cmd) (result []byte, err error) {
 	unavailable := errors.New("retrieval pack: temporary directory unavailable")
-	root, err := filepath.Abs(os.TempDir())
+	root, err := filepath.EvalSymlinks(os.TempDir())
 	if err != nil {
 		return nil, unavailable
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err = filepath.Abs(root)
 	if err != nil || strings.HasPrefix(filepath.ToSlash(root), "//") {
+		return nil, unavailable
+	}
+	actual, err := os.Stat(os.TempDir())
+	if err != nil {
+		return nil, unavailable
+	}
+	resolved, err := os.Stat(root)
+	if err != nil || !os.SameFile(actual, resolved) {
 		return nil, unavailable
 	}
 	dir, err := os.MkdirTemp(root, "hrn-adamap-*")
@@ -193,8 +201,13 @@ func invokePack(ctx context.Context, cancel context.CancelFunc, args []string, r
 		return nil, unavailable
 	}
 	stage := packStage{dir: dir, exe: filepath.Join(dir, "adamap")}
-	stage.directory, err = os.Lstat(dir)
-	if err != nil || !stage.directory.IsDir() || filepath.Dir(dir) != root {
+	// Capture the file ID now. A Windows Lstat may resolve it lazily from the path.
+	handle, err := os.Open(dir)
+	if err != nil {
+		return nil, unavailable
+	}
+	stage.directory, err = handle.Stat()
+	if closeErr := handle.Close(); err != nil || closeErr != nil || !stage.directory.IsDir() || filepath.Dir(dir) != root || !stage.owned() {
 		return nil, unavailable
 	}
 	defer func() {
@@ -241,4 +254,17 @@ func invokePack(ctx context.Context, cancel context.CancelFunc, args []string, r
 		return nil, errors.New("retrieval pack: adamap rejected the input or failed")
 	}
 	return stdout.buf.Bytes(), nil
+}
+
+// A host may redirect stderr to the same blocked pipe as stdout.
+func packDiagnostic(err error) {
+	done := make(chan struct{})
+	go func() {
+		fmt.Fprintln(os.Stderr, "hrn:", err)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(250 * time.Millisecond):
+	}
 }

@@ -254,6 +254,10 @@ func main() {
 		code, err = cmdKnowledge(os.Args[2:], os.Stdout)
 	case "retrieval":
 		err = runRetrieval(os.Args[2:], os.Stdout)
+		if err != nil && len(os.Args) > 2 && os.Args[2] == "pack" {
+			packDiagnostic(err)
+			code, err = 1, nil
+		}
 	case "runs":
 		err = cmdRuns(os.Args[2:])
 	case "show":

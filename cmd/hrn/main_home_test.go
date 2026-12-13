@@ -13,6 +13,9 @@ import (
 // test binary standing in for another program, keeps what it was started with.
 func TestMain(m *testing.M) {
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe")
+	if name == "adamap" && len(os.Args) == 2 && os.Args[1] == "pack" {
+		os.Exit(fakeLargePack())
+	}
 	if name, ok := strings.CutPrefix(name, "hrn-"); ok {
 		os.Exit(fakePluginMain(name))
 	}

@@ -489,11 +489,15 @@ func TestRetrievalPackReportsRequestFailures(t *testing.T) {
 }
 
 func TestRetrievalPackPartialAndCompleteItems(t *testing.T) {
-	req, err := readPackInput(packFixtureJSON(testPackInput()))
+	input := testPackInput()
+	index := strings.Replace(packIndex, `"symbols":[`, `"symbols":[{"id":"p/TestRead().","definition":{"path":"p.go"}},{"id":"p/Reader().","definition":{"path":"p.go"}},`, 1)
+	input["index"], input["index_sha256"] = base64.StdEncoding.EncodeToString([]byte(index)), testPackHash(index)
+	req, err := readPackInput(packFixtureJSON(input))
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := testPackOutput()
+	data["index_sha256"] = req.IndexSHA
 	items := data["items"].([]map[string]any)
 	verify := func(want bool) {
 		t.Helper()
@@ -514,6 +518,7 @@ func TestRetrievalPackPartialAndCompleteItems(t *testing.T) {
 	data["reason"] = "unknown"
 	verify(false)
 	data = testPackOutput()
+	data["index_sha256"] = req.IndexSHA
 	items = data["items"].([]map[string]any)
 	text := packRendered
 	for _, ref := range []struct {
@@ -525,7 +530,7 @@ func TestRetrievalPackPartialAndCompleteItems(t *testing.T) {
 	} {
 		item := testPackOutput()["items"].([]map[string]any)[0]
 		item["id"], item["reason"], item["body"] = ref.id, ref.why, ref.body
-		req.paths[ref.id] = "p.go"
+
 		item["start"] = len(text) + 8
 		if ref.body {
 			text += "\n" + packRendered
@@ -544,6 +549,7 @@ func TestRetrievalPackPartialAndCompleteItems(t *testing.T) {
 		item["reason"] = ref.why
 	}
 }
+
 func TestRetrievalPackFailsClosedWhenCleanupCannotFinish(t *testing.T) {
 	args := testPackArgs(t)
 	for _, mode := range []string{"replacement", "extra"} {
@@ -572,5 +578,112 @@ func TestRetrievalPackFailsClosedWhenCleanupCannotFinish(t *testing.T) {
 				t.Fatalf("unexpected cleanup %v %v", err, readErr)
 			}
 		})
+	}
+}
+
+func TestRetrievalPackDetectsDirectoryReplacementEvenWithOriginalBinary(t *testing.T) {
+	parent := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, parent)
+	}
+	var path string
+	run := func(ctx context.Context, exe string) *exec.Cmd {
+		path = exe
+		dir := filepath.Dir(exe)
+		if err := os.Rename(dir, dir+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(dir+".saved", filepath.Base(exe)), exe); err != nil {
+			t.Fatal(err)
+		}
+		return helperPack("good")(ctx, exe)
+	}
+	var out bytes.Buffer
+	err := retrievalPack(t.Context(), testPackArgs(t), bytes.NewReader(packFixtureJSON(testPackInput())), &out, run)
+	if _, readErr := os.Stat(path); err == nil || out.Len() != 0 || readErr != nil {
+		t.Fatalf("used a replacement directory %v %v", err, readErr)
+	}
+}
+
+func TestRetrievalPackResolvesTemporarySymlinksBeforeParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix TMPDIR")
+	}
+	args := testPackArgs(t)
+	base := t.TempDir()
+	target := filepath.Join(base, "trusted")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(filepath.Join(target, "child"), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(base)
+	t.Setenv("TMPDIR", "link/..")
+	run := func(ctx context.Context, exe string) *exec.Cmd {
+		want, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.Stat(filepath.Dir(filepath.Dir(exe)))
+		if err != nil || !os.SameFile(want, got) {
+			t.Fatal("temporary directory resolved to the wrong parent")
+		}
+		return helperPack("good")(ctx, exe)
+	}
+	if err := retrievalPack(t.Context(), args, bytes.NewReader(packFixtureJSON(testPackInput())), io.Discard, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHelperPackMain(t *testing.T) {
+	if len(os.Args) < 3 || os.Args[2] != "--" {
+		return
+	}
+	os.Args = append([]string{"hrn", "retrieval", "pack"}, os.Args[3:]...)
+	main()
+}
+
+func fakeLargePack() int {
+	input, err := io.ReadAll(os.Stdin)
+	if err != nil || !bytes.Equal(input, packFixtureJSON(testPackInput())) {
+		return 4
+	}
+	reply := packFixtureJSON(testPackOutput())
+	if _, err := os.Stdout.Write(append(bytes.Repeat([]byte(" "), maxPackReply-len(reply)), reply...)); err != nil {
+		return 5
+	}
+	return 0
+}
+
+func TestRetrievalPackCLIExitsWithAFullSharedPipe(t *testing.T) {
+	args := testPackArgs(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), packDeadline+10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, args[1], append([]string{"-test.run=^TestHelperPackMain$", "--"}, args...)...)
+	cmd.Stdin = bytes.NewReader(packFixtureJSON(testPackInput()))
+	cmd.Stdout, cmd.Stderr = writer, writer
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	var one [1]byte
+	n, err := reader.Read(one[:])
+	if n == 1 && one[0] == ' ' && runtime.GOOS != "windows" {
+		_ = cmd.Process.Signal(os.Interrupt)
+	}
+	wait := cmd.Wait()
+	if n != 1 || err != nil || one[0] != ' ' || ctx.Err() != nil || wait == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("reply or bounded exit failed: %d %q %v %v %v", n, one, err, wait, ctx.Err())
 	}
 }
