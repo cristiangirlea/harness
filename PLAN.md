@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-13 · #1051, verify an offline Go source pack (PR #1053).
+  [`hrn retrieval pack`](docs/retrieval-pack.md) runs a pinned local `adamap` on a snapshot
+  supplied by a trusted host. A synthetic round trip with both binaries returned the expected
+  source line and matching digests. The host still checks access and freshness. Agent backend
+  delivery (#114) and run evidence for measuring savings (#115) remain open under #112.
 - 2026-12-12: #1017, a limit that names a model is remembered for that model only (PR #1046).
   `limits.json` keys it as `backend[@account]#model`; a limit hit by a run that named no model
   also holds back unnamed runs. A word before "limit" counts as a model only when capitalised and

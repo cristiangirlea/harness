@@ -9,6 +9,9 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 
 ### Added
 
+- [`hrn retrieval pack`](docs/retrieval-pack.md) checks Go excerpts from a pinned local
+  `adamap` against the source bytes and index supplied by the host. It checks paths, line
+  ranges and digests before showing the excerpts.
 - `hrn a2a` offers a small local subset of Agent2Agent 1.0, behind a token in `HRN_A2A_TOKEN`:
   `hrn a2a` answers one fixture request on stdin, `hrn a2a serve RUN_ID` serves one run's state
   over HTTP on 127.0.0.1, and `hrn a2a ask [SSH_ALIAS]` sends text for one read-only review by
