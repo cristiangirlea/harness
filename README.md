@@ -4,6 +4,12 @@
 [![Release](https://img.shields.io/github/v/release/cristiangirlea/harness)](https://github.com/cristiangirlea/harness/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+**Problem.** Agent runs are hard to compare when their command logs, changes, and test results are scattered across different tools.
+
+**Who it’s for.** Developers and platform teams running coding agents across several tasks, repositories, or backends.
+
+**When to use it.** Use an agent CLI directly for a one-off task. Use HRN when you want to run the same tasks across backends, keep the evidence, or replay the comparison with the same checks.
+
 **hrn** is one Go binary that hands a coding task to an agent (Claude Code, Codex, Gemini,
 opencode, agy, or its own Anthropic API loop), saves everything that happened, and lets you
 watch it live, replay it, run several in parallel, and score agents against each other.
