@@ -69,7 +69,7 @@ func TestCodexCommandResultsKeepTheShellToolName(t *testing.T) {
 	var events []Event
 	for _, line := range []string{
 		`{"type":"item.started","item":{"type":"command_execution","command":"test"}}`,
-		`{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"bad","exit_code":1}}`,
+		`{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"bad","exit_code":1,"status":"failed"}}`,
 	} {
 		if !parseCodexStream([]byte(line), func(e Event) { events = append(events, e) }, &res) {
 			t.Fatalf("unparsed line: %s", line)

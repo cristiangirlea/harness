@@ -316,11 +316,12 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		Type     string `json:"type"`
 		ThreadID string `json:"thread_id"`
 		Item     struct {
-			Type             string `json:"type"`
-			Text             string `json:"text"`
-			Command          string `json:"command"`
-			AggregatedOutput string `json:"aggregated_output"`
-			ExitCode         *int   `json:"exit_code"`
+			Type             string          `json:"type"`
+			Text             string          `json:"text"`
+			Command          string          `json:"command"`
+			AggregatedOutput string          `json:"aggregated_output"`
+			ExitCode         *int            `json:"exit_code"`
+			Status           json.RawMessage `json:"status"`
 		} `json:"item"`
 		Usage *struct {
 			InputTokens       *int64 `json:"input_tokens"`
@@ -368,8 +369,10 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		case "reasoning":
 			emit(Event{Time: now, Kind: EventThinking, Text: l.Item.Text})
 		case "command_execution":
+			var status string
+			_ = json.Unmarshal(l.Item.Status, &status)
 			emit(Event{Time: now, Kind: EventToolResult, Tool: "shell", Text: l.Item.AggregatedOutput,
-				IsError: l.Item.ExitCode != nil && *l.Item.ExitCode != 0})
+				IsError: status != "completed" || l.Item.ExitCode == nil || *l.Item.ExitCode != 0})
 		}
 	case "turn.completed":
 		res.Turns++
