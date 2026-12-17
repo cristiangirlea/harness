@@ -58,6 +58,11 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   the limit. A `no_switch` batch task still goes on to its next retry entry.
 - `hrn mcp --http` no longer ends a session that has a call running on it when the session's idle
   time passes, or when the session cap evicts one; an idle session goes before a busy one.
+- `hrn exec` runs `api` on the local endpoint set with `hrn backends set --local-api`, as `hrn run`
+  does. Before, it ignored the setting: without a key the start was rejected, and with
+  `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set it ran on the key. Now such a start is rejected
+  as `unavailable`, and the hello names the local endpoint or why it is not used. `--worker` is
+  unchanged.
 
 ## [0.2.0] - 2026-11-26
 

@@ -302,6 +302,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   supplied by a trusted host. A synthetic round trip with both binaries returned the expected
   source line and matching digests. The host still checks access and freshness. Agent backend
   delivery (#114) and run evidence for measuring savings (#115) remain open under #112.
+- 2026-12-12: #1049, `hrn exec` follows the local api opt-in (PR #1050). #783 left `exec` and
+  `feed` out; a plain exec start now shares `followup.ConfigureAPI` with `hrn run`, because with a
+  key set it could bill per token where `hrn run` refused. The refusal is `unavailable`, not
+  `bad_request`: the environment is at fault, not the request. `exec --worker` and `feed` keep
+  their loopback `ANTHROPIC_BASE_URL` rule.
 - 2026-12-12: #1017, a limit that names a model is remembered for that model only (PR #1046).
   `limits.json` keys it as `backend[@account]#model`; a limit hit by a run that named no model
   also holds back unnamed runs. A word before "limit" counts as a model only when capitalised and
