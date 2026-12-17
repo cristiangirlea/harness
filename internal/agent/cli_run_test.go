@@ -63,7 +63,7 @@ func TestHelperCLIError(t *testing.T) {
 			fmt.Println(`{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":2}}`)
 		}
 		fmt.Println(`{"type":"item.started","item":{"type":"command_execution","command":"go test ./..."}}`)
-		fmt.Println(`{"type":"item.completed","item":{"type":"command_execution","command":"go test ./...","aggregated_output":"ok\n","exit_code":0}}`)
+		fmt.Println(`{"type":"item.completed","item":{"type":"command_execution","command":"go test ./...","aggregated_output":"ok\n","exit_code":0,"status":"completed"}}`)
 		fmt.Println(`{"type":"error","message":"Reconnecting... 2/5 (We’re currently experiencing high demand, which may cause temporary errors.)"}`)
 		if os.Getenv("HRN_CLI_HELPER") == "codexreconnectend" || os.Getenv("HRN_CLI_HELPER") == "codexreconnectafterturn" {
 			os.Exit(0)
