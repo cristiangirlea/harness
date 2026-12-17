@@ -310,7 +310,9 @@ Checked live on Windows with codex-cli 0.167.0-alpha.3.2, `-b codex --mode yolo 
 real adanext-exec: an allowed command ran, `git push` and a command naming the run's policy
 file were refused with the remote still empty, a 70-second command returned, and no
 `command_execution` item appeared. A script in `functions.exec` could not import `node:fs` or
-`node:child_process`, and had no `process`, `require` or `fetch`. Repeat this check on a codex
+`node:child_process`, and had no `process`, `require` or `fetch`. A refused call and a command
+that exited non-zero both came back as an item with status `failed`, which hrn records as an
+error result; codex's stream leaves out the tool's own `isError`. Repeat this check on a codex
 update: a new feature can add a tool that does not reach the gate.
 
 Checked live on Windows with Claude Code 2.1.284, `-b claude --mode yolo --gate` and a real
