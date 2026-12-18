@@ -297,6 +297,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-18: #1062, Go 1.27.5 for hrn, the server and its image (PR #1064). The scheduled scan
+  failed on go1.26.11's `net/http`; 1.27.5 is the current stable release and carries the fixes.
+  `contracts` keeps `go 1.26.10`, since its go line becomes the minimum of every module that
+  imports it. Go's new `x509sslcertoverrideplatform=1` default is kept and documented.
 - 2026-12-18: #1022, codex results that are not a success are errors (PRs #1058, #1060). A shell
   command counts as a success only with status `completed` and exit code 0. A gate call counts as
   a success only with status `completed`: codex's stream leaves out MCP's `isError` but marks a
