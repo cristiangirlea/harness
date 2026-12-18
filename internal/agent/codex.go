@@ -358,7 +358,12 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 	case "item.completed":
 		switch l.Item.Type {
 		case "file_change":
-			emit(Event{Time: now, Kind: EventToolResult, Tool: "apply_patch", IsError: readCodexToolItem(line).Status == "failed"})
+			status, text := readCodexToolItem(line).Status, ""
+			if status == "in_progress" {
+				// codex completes a patch its turn cut off with the item as the patch started.
+				text = "codex ended the turn before the change finished"
+			}
+			emit(Event{Time: now, Kind: EventToolResult, Tool: "apply_patch", Text: text, IsError: status != "completed"})
 		case "mcp_tool_call":
 			item := readCodexToolItem(line).codexMCPItem
 			emit(Event{Time: now, Kind: EventToolResult, Tool: codexMCPToolName(item, gated), Text: codexGateResultText(item),
