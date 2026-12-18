@@ -73,6 +73,9 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 - On the codex backend, a gated command that its turn cut off before it finished, or that ended
   with any status other than completed, is now recorded as an error instead of a success; a
   cut-off call says it did not finish.
+- On the codex backend, a file edit that its turn cut off before it finished, or that ended with
+  any status other than completed, is now recorded as an error instead of a success; a cut-off
+  edit says it did not finish.
 
 ### Security
 
