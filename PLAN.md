@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-18: #1022, codex results that are not a success are errors (PRs #1058, #1060). A shell
+  command counts as a success only with status `completed` and exit code 0. A gate call counts as
+  a success only with status `completed`: codex's stream leaves out MCP's `isError` but marks a
+  refused call `failed`, and a call its turn cut off comes back `in_progress` with no result,
+  which hrn now says. The cut-off case is read from codex 0.167's source, not seen live.
 - 2026-12-13 · #1051, verify an offline Go source pack (PR #1053).
   [`hrn retrieval pack`](docs/retrieval-pack.md) runs a pinned local `adamap` on a snapshot
   supplied by a trusted host. A synthetic round trip with both binaries returned the expected
