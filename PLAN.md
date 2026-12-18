@@ -297,6 +297,9 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-18: #1063, a codex file edit counts as a success only with status `completed` (PR
+  #1067), the rule #1022 set for shell commands and gate calls. A patch its turn cut off comes back
+  `in_progress`, which hrn now says. Read from codex 0.167's source, not seen live.
 - 2026-12-18: #1062, Go 1.27.5 for hrn, the server and its image (PR #1064). The scheduled scan
   failed on go1.26.11's `net/http`; 1.27.5 is the current stable release and carries the fixes.
   `contracts` keeps `go 1.26.10`, since its go line becomes the minimum of every module that
