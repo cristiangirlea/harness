@@ -362,7 +362,7 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		case "mcp_tool_call":
 			item := readCodexToolItem(line).codexMCPItem
 			emit(Event{Time: now, Kind: EventToolResult, Tool: codexMCPToolName(item, gated), Text: codexGateResultText(item),
-				IsError: item.Error != nil || item.Status == "failed"})
+				IsError: item.Error != nil || item.Status != "completed"})
 		case "agent_message":
 			emit(Event{Time: now, Kind: EventText, Text: l.Item.Text})
 			res.Final = l.Item.Text

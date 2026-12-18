@@ -220,5 +220,9 @@ func codexGateResultText(item codexMCPItem) string {
 	if item.Error != nil {
 		parts = append(parts, item.Error.Message)
 	}
+	if len(parts) == 0 && item.Status == "in_progress" {
+		// codex completes a call its turn cut off with the item as the call started.
+		return "codex ended the turn before the call finished"
+	}
 	return strings.Join(parts, "\n")
 }
