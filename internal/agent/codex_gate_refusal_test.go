@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -57,5 +58,58 @@ func TestCodexRolloutLeavesOutTheScriptAroundARefusedCommand(t *testing.T) {
 	}
 	if want := []string{"text(ALL_TOOLS.filter(t=>t.name.endsWith('run_command')))\n"}; !slices.Equal(got, want) {
 		t.Fatalf("unstreamed calls = %q, want only the tool listing %q", got, want)
+	}
+}
+
+// When a turn ends with a call still running, codex completes the call's item as it started: in_progress, no result.
+func TestCodexRecordsACallTheTurnCutOffAsAnError(t *testing.T) {
+	const cutOff = "codex ended the turn before the call finished"
+	for _, tc := range []struct {
+		name, errorField   string
+		gated              bool
+		wantTool, wantText string
+	}{
+		{"gated", "null", true, "shell", cutOff},
+		{"ungated", "null", false, "mcp__hrn_gate__run_command", cutOff},
+		{"with an error message", `{"message":"x"}`, true, "shell", "x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := `{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"hrn_gate","tool":"run_command","arguments":{"command":"sleep 600"},"result":null,"error":` + tc.errorField + `,"status":"in_progress"}}`
+			var events []Event
+			if !parseCodexLine([]byte(line), func(e Event) { events = append(events, e) }, &Result{}, tc.gated) ||
+				len(events) != 1 || events[0].Kind != EventToolResult || events[0].Tool != tc.wantTool ||
+				!events[0].IsError || events[0].Text != tc.wantText {
+				t.Fatalf("events = %+v, want an error result from %s saying %q", events, tc.wantTool, tc.wantText)
+			}
+		})
+	}
+}
+
+func TestCodexMCPResultRequiresCompletedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		wantError    bool
+	}{
+		{"unknown status", `"declined"`, true},
+		{"non-string status", "2", true},
+		{"missing status", "", true},
+		{"failed", `"failed"`, true},
+		{"completed", `"completed"`, false},
+	} {
+		for _, gated := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s gated=%v", tc.name, gated), func(t *testing.T) {
+				statusField := ""
+				if tc.status != "" {
+					statusField = `,"status":` + tc.status
+				}
+				line := `{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"hrn_gate","tool":"run_command","arguments":{"command":"echo hi"},"result":{"content":[{"type":"text","text":"output"}]},"error":null` + statusField + `}}`
+				var events []Event
+				if !parseCodexLine([]byte(line), func(e Event) { events = append(events, e) }, &Result{}, gated) ||
+					len(events) != 1 || events[0].Kind != EventToolResult || events[0].Text != "output" ||
+					events[0].IsError != tc.wantError {
+					t.Fatalf("events = %+v, want a result with is_error=%v", events, tc.wantError)
+				}
+			})
+		}
 	}
 }

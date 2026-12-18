@@ -312,8 +312,11 @@ file were refused with the remote still empty, a 70-second command returned, and
 `command_execution` item appeared. A script in `functions.exec` could not import `node:fs` or
 `node:child_process`, and had no `process`, `require` or `fetch`. A refused call and a command
 that exited non-zero both came back as an item with status `failed`, which hrn records as an
-error result; codex's stream leaves out the tool's own `isError`. Repeat this check on a codex
-update: a new feature can add a tool that does not reach the gate.
+error result; codex's stream leaves out the tool's own `isError`. hrn records any status other
+than `completed` as an error. Not seen live but read in codex's source: when a turn ends while a
+call still runs (an interrupt, say), codex completes the call's item as it started, with status
+`in_progress` and no result, and hrn notes that the call did not finish. Repeat this check on a
+codex update: a new feature can add a tool that does not reach the gate.
 
 Checked live on Windows with Claude Code 2.1.284, `-b claude --mode yolo --gate` and a real
 adanext-exec: `git push` refused by both hooks and the remote still empty; a PowerShell pipeline
