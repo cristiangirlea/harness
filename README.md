@@ -48,7 +48,7 @@ before giving it to future agents.
 
 ## Try it in a minute
 
-You need Go 1.26.11 or later, and at least one backend. Install hrn, then see which backends
+You need Go 1.27.5 or later, and at least one backend. Install hrn, then see which backends
 it can use:
 
 ```bash

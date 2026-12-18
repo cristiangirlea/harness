@@ -25,7 +25,7 @@ records. Read `PLAN.md` before taking an item; don't reopen its decisions. Older
 
 ## Build and test
 
-Go 1.26.x (`go.mod`), nothing else. Before a PR, `bash scripts/check.sh` runs every CI check in
+Go 1.27.x (`go.mod`), nothing else. Before a PR, `bash scripts/check.sh` runs every CI check in
 order from `.claude/skills/check/SKILL.md` (`/check` uses the same list; `--list` prints it). CI
 also runs `go test -race -count=1 -timeout 40m ./...` on Linux. `-race` needs cgo: where it is
 missing (a Windows PC without a C compiler), run `go test -count=3 -timeout 40m ./...` instead.
