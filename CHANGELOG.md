@@ -43,6 +43,11 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   eval counts that cell as did not start: it is out of the pass rate, has no cost, is retried by
   `rerun_unstarted`, and an eval where no cell started exits non-zero.
 
+- hrn and the server need Go 1.27.5 to build from source, instead of 1.26.11. On Windows and
+  macOS, hrn's own HTTPS connections now trust the certificates in `SSL_CERT_FILE` or
+  `SSL_CERT_DIR` when either is set, instead of the system's; `GODEBUG=x509sslcertoverrideplatform=0`
+  goes back to the system's.
+
 ### Fixed
 
 - A new run with retrieval on (`hrn run --retrieval`, the MCP `run` tool) is no longer moved to
@@ -68,6 +73,10 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 - On the codex backend, a gated command that its turn cut off before it finished, or that ended
   with any status other than completed, is now recorded as an error instead of a success; a
   cut-off call says it did not finish.
+
+### Security
+
+- Builds use Go 1.27.5, which fixes GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `net/http`.
 
 ## [0.2.0] - 2026-11-26
 
