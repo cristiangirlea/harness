@@ -16,7 +16,9 @@ the `""` key for both calls and results. Zero counters and absent stats are omit
 older records still load unchanged, and negative counters are rejected.
 On the codex backend, `shell` counts commands, `apply_patch` file edits and
 `mcp__<server>__<tool>` MCP calls; with `--gate`, the gate's `run_command` is `shell` and its
-other tools keep their names. Calls the stream never shows, such as a code-mode `exec` script
+other tools keep their names. A file edit counts as an error unless codex reports it
+`completed`; one a turn cut off (codex completes it with status `in_progress`) has the result
+text "codex ended the turn before the change finished". Calls the stream never shows, such as a code-mode `exec` script
 that only lists tools, are read from codex's session rollout after the run and counted under
 their own name. Each tool item belongs to the call running when it started; nothing is added
 unless the rollout's tool items match the stream's and each one started inside a call.

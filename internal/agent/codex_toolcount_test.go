@@ -362,3 +362,36 @@ func TestCodexStreamCountsFileEditsAndMCPTools(t *testing.T) {
 		})
 	}
 }
+
+// A patch its turn cut off comes back completed with the status it started with: in_progress.
+func TestCodexFileChangeResultRequiresCompletedStatus(t *testing.T) {
+	const cutOff = "codex ended the turn before the change finished"
+	for _, tc := range []struct {
+		name, status string
+		wantError    bool
+		wantText     string
+	}{
+		{"cut off", `"in_progress"`, true, cutOff},
+		{"failed", `"failed"`, true, ""},
+		{"unknown status", `"declined"`, true, ""},
+		{"non-string status", "2", true, ""},
+		{"missing status", "", true, ""},
+		{"completed", `"completed"`, false, ""},
+	} {
+		for _, gated := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s gated=%v", tc.name, gated), func(t *testing.T) {
+				statusField := ""
+				if tc.status != "" {
+					statusField = `,"status":` + tc.status
+				}
+				line := `{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"a.txt","kind":"add"}]` + statusField + `}}`
+				var events []Event
+				if !parseCodexLine([]byte(line), func(e Event) { events = append(events, e) }, &Result{}, gated) ||
+					len(events) != 1 || events[0].Kind != EventToolResult || events[0].Tool != "apply_patch" ||
+					events[0].IsError != tc.wantError || events[0].Text != tc.wantText {
+					t.Fatalf("events = %+v, want an apply_patch result with is_error=%v saying %q", events, tc.wantError, tc.wantText)
+				}
+			})
+		}
+	}
+}
