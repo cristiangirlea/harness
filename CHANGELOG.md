@@ -63,6 +63,11 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set it ran on the key. Now such a start is rejected
   as `unavailable`, and the hello names the local endpoint or why it is not used. `--worker` is
   unchanged.
+- On the codex backend, a command that codex declined or that failed before it started is no
+  longer recorded as a successful tool result.
+- On the codex backend, a gated command that its turn cut off before it finished, or that ended
+  with any status other than completed, is now recorded as an error instead of a success; a
+  cut-off call says it did not finish.
 
 ## [0.2.0] - 2026-11-26
 
