@@ -59,7 +59,9 @@ func TestHelperVoice(t *testing.T) {
 		exe, _ := os.Executable()
 		c := exec.Command(exe, "-test.run=^TestHelperVoice$", "--", "linger", dir)
 		c.Stdout = os.Stdout
-		_ = c.Start()
+		if c.Start() == nil {
+			_ = os.WriteFile(filepath.Join(dir, "lingering"), nil, 0o644)
+		}
 	case "linger":
 		waitForFile(filepath.Join(dir, "stop"))
 		_ = os.WriteFile(filepath.Join(dir, "gone"), nil, 0o644)
@@ -444,10 +446,13 @@ func TestAWindowsProgramWithoutExeIsRefusedSoABatchFileBesideItNeverRuns(t *test
 }
 
 func TestAChildThatKeepsTheOutputOpenDoesNotHoldTheAnswer(t *testing.T) {
-	lower(t, &speechTimeout, 2*time.Second)
 	f := newVoiceFixture(t, "orphan")
+	lingering := filepath.Join(f.dir, "lingering")
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(f.dir, "stop"), nil, 0o644)
+		if _, err := os.Stat(lingering); err != nil {
+			return // no grandchild to wait for
+		}
 		waitUntil(t, "the grandchild to end", func() bool {
 			_, err := os.Stat(filepath.Join(f.dir, "gone"))
 			return err == nil
@@ -458,8 +463,13 @@ func TestAChildThatKeepsTheOutputOpenDoesNotHoldTheAnswer(t *testing.T) {
 	if resp, body := f.say(t, "Sentence."); resp.StatusCode != http.StatusBadGateway {
 		t.Errorf("%d: %q", resp.StatusCode, body)
 	}
-	if d := time.Since(began); d > 10*time.Second {
-		t.Errorf("took %v; the grandchild held the answer", d)
+	started, err := os.Stat(lingering)
+	if err != nil {
+		t.Fatalf("the helper did not start its grandchild, so nothing held the output: %v", err)
+	}
+	// From the grandchild's start, so a slow helper start costs nothing; capped by the request's own time if the clock jumps.
+	if d := min(time.Since(started.ModTime()), time.Since(began)); d > 10*time.Second {
+		t.Errorf("answered %v after the grandchild started; it held the answer", d)
 	}
 }
 
