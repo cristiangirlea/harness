@@ -106,6 +106,7 @@ non-zero exit and an error object; be safe to re-run; call other scripts, never 
 - `scripts/archtest-baseline.sh`: Compare the architecture baseline and layer map with a base ref.
 - `scripts/archtest-baseline_test.sh`: Test baseline comparison and layer map reporting in fixture repositories.
 - `scripts/check.sh`: Run the check skill commands in order, stopping on failure.
+- `scripts/check_test.sh`: Check that a failing check step names what failed, even when the log's tail does not.
 - `scripts/comment-check.sh`: Check Go comments against the repository rule and baseline.
 - `scripts/comment-check/main.go`: Check Go comments against the repository rule and baseline.
 - `scripts/comment-check/main_test.go`: Check comment rules, baseline comparison and pruning in fixtures.
