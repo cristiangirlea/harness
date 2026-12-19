@@ -5,7 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-Changes merged since v0.2.0, before this file was kept, are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...main).
+## [0.3.0] - 2026-12-19
+
+Changes merged before this file was kept are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0).
 
 ### Added
 
@@ -42,7 +44,6 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 - A `no_switch` batch attempt, such as an eval cell, is not started on a backend under 10%. The
   eval counts that cell as did not start: it is out of the pass rate, has no cost, is retried by
   `rerun_unstarted`, and an eval where no cell started exits non-zero.
-
 - hrn and the server need Go 1.27.5 to build from source, instead of 1.26.11. On Windows and
   macOS, hrn's own HTTPS connections now trust the certificates in `SSL_CERT_FILE` or
   `SSL_CERT_DIR` when either is set, instead of the system's; `GODEBUG=x509sslcertoverrideplatform=0`
@@ -62,7 +63,7 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
   partner and being refused there. Without a wait they stop with a reason that names the pin and
   the limit. A `no_switch` batch task still goes on to its next retry entry.
 - `hrn mcp --http` no longer ends a session that has a call running on it when the session's idle
-  time passes, or when the session cap evicts one; an idle session goes before a busy one.
+  time passes, and the session cap ends the least recently used idle session before any busy one.
 - `hrn exec` runs `api` on the local endpoint set with `hrn backends set --local-api`, as `hrn run`
   does. Before, it ignored the setting: without a key the start was rejected, and with
   `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set it ran on the key. Now such a start is rejected
@@ -85,5 +86,6 @@ Changes merged since v0.2.0, before this file was kept, are in [the comparison](
 
 The first tagged release: 515 merged pull requests, listed in [the history up to v0.2.0](https://github.com/cristiangirlea/harness/commits/v0.2.0).
 
-[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cristiangirlea/harness/releases/tag/v0.2.0

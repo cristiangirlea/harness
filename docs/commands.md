@@ -304,14 +304,14 @@ irm https://raw.githubusercontent.com/cristiangirlea/harness/main/scripts/instal
 
 The installers fetch the newest release and check the download against its
 `SHA256SUMS` before installing. Set `HRN_INSTALL_VERSION` to a tag such as
-`v0.2.0` to pin a release.
+`v0.3.0` to pin a release.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cristiangirlea/harness/main/scripts/install.sh | HRN_INSTALL_VERSION=v0.2.0 sh
+curl -fsSL https://raw.githubusercontent.com/cristiangirlea/harness/main/scripts/install.sh | HRN_INSTALL_VERSION=v0.3.0 sh
 ```
 
 ```powershell
-$env:HRN_INSTALL_VERSION = 'v0.2.0'
+$env:HRN_INSTALL_VERSION = 'v0.3.0'
 irm https://raw.githubusercontent.com/cristiangirlea/harness/main/scripts/install.ps1 | iex
 ```
 
