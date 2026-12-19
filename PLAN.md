@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-19: #1014, release notes come from CHANGELOG.md (PR #1072). The release workflow
+  publishes the tag's section through `scripts/release-notes` instead of generated notes, with
+  repository links pinned to the tag so they keep pointing at the released files. A link it
+  cannot pin safely (a footnote, a reference defined outside the section, an image by reference,
+  a definition split over lines or not at a line start, an HTML link) fails the run instead of
+  being published unpinned; a tag that is not `vX.Y.Z`, such as a pre-release, fails too. CI
+  and `/check` run it on every change, so a broken section shows before a tag.
 - 2026-12-18: #1063, a codex file edit counts as a success only with status `completed` (PR
   #1067), the rule #1022 set for shell commands and gate calls. A patch its turn cut off comes back
   `in_progress`, which hrn now says. Read from codex 0.167's source, not seen live.
