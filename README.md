@@ -4,6 +4,12 @@
 [![Release](https://img.shields.io/github/v/release/cristiangirlea/harness)](https://github.com/cristiangirlea/harness/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+**Problem.** Agent runs are hard to compare when their command logs, changes, and test results are scattered across different tools.
+
+**Who it’s for.** Developers and platform teams running coding agents across several tasks, repositories, or backends.
+
+**When to use it.** Use an agent CLI directly for a one-off task. Use HRN when you want to run the same tasks across backends, keep the evidence, or replay the comparison with the same checks.
+
 **hrn** is one Go binary that hands a coding task to an agent (Claude Code, Codex, Gemini,
 opencode, agy, or its own Anthropic API loop), saves everything that happened, and lets you
 watch it live, replay it, run several in parallel, and score agents against each other.
@@ -52,7 +58,7 @@ You need Go 1.27.5 or later, and at least one backend. Install hrn, then see whi
 it can use:
 
 ```bash
-go install github.com/cristiangirlea/harness/cmd/hrn@latest
+go install github.com/cristiangirlea/harness/cmd/hrn@v0.2.0
 hrn backends
 ```
 
@@ -119,8 +125,8 @@ checks Go excerpts against a supplied snapshot with a pinned local adamap binary
 
 The latest release is [v0.2.0](https://github.com/cristiangirlea/harness/releases/tag/v0.2.0)
 (2026-11-26). Among the changes merged since then, listed under *Unreleased* in the
-[changelog](CHANGELOG.md): the batch plan stage, the shared MCP server over HTTP, and a sooner
-move to a partner backend, at under 10% of a usage window (was 5%). Open work is in
+[changelog](CHANGELOG.md): the batch plan stage, the shared MCP server over HTTP, and an [offline Go source-pack command](docs/retrieval-pack.md). The source-pack command
+needs an explicitly configured local adamap binary; it does not call a model. Open work is in
 [the issues](https://github.com/cristiangirlea/harness/issues) and [PLAN.md](PLAN.md).
 
 ## Where it fits
