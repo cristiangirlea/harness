@@ -96,8 +96,10 @@ claude mcp add-json hrn '{"type":"http","url":"http://127.0.0.1:8745/mcp","heade
   session's: set `HRN_HOME`, `HRN_OWNER` and the agent CLIs' variables where the server is started,
   and restart it after changing them.
 - `localhost` is bound as `127.0.0.1`. A body upload and each write to a stream have 30 seconds;
-  a client that stops reading cancels its call. Sessions idle for 24 hours end, and past 256
-  open sessions the least recently used one ends; ending a session cancels its running calls.
+  a client that stops reading cancels its call. A session with no call running ends after 24
+  hours idle. Past 256 open sessions the least recently used session with no call running ends,
+  or the least recently used one when every session has a call running; ending a session cancels
+  its running calls.
 
 Tool results are limited to 128 KiB of encoded JSON. Larger results return a
 `result_too_large` tool error with the size, limit and a hint; for `show`, pass

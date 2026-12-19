@@ -58,7 +58,7 @@ You need Go 1.27.5 or later, and at least one backend. Install hrn, then see whi
 it can use:
 
 ```bash
-go install github.com/cristiangirlea/harness/cmd/hrn@v0.2.0
+go install github.com/cristiangirlea/harness/cmd/hrn@v0.3.0
 hrn backends
 ```
 
@@ -123,8 +123,8 @@ checks Go excerpts against a supplied snapshot with a pinned local adamap binary
 
 ## Status
 
-The latest release is [v0.2.0](https://github.com/cristiangirlea/harness/releases/tag/v0.2.0)
-(2026-11-26). Among the changes merged since then, listed under *Unreleased* in the
+The latest release is [v0.3.0](https://github.com/cristiangirlea/harness/releases/tag/v0.3.0)
+(2026-12-19). Among its changes, listed in the
 [changelog](CHANGELOG.md): the batch plan stage, the shared MCP server over HTTP, and an [offline Go source-pack command](docs/retrieval-pack.md). The source-pack command
 needs an explicitly configured local adamap binary; it does not call a model. Open work is in
 [the issues](https://github.com/cristiangirlea/harness/issues) and [PLAN.md](PLAN.md).
