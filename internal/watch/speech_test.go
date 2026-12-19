@@ -230,10 +230,13 @@ func TestTwoRequestsForOneSentenceStartTheProgramOnce(t *testing.T) {
 }
 
 func TestAFailedSpeechProgramAnswers502AndIsNotCached(t *testing.T) {
-	lower(t, &speechTimeout, 500*time.Millisecond)
 	lower(t, &speechMaxOutput, int64(1024))
 	for _, mode := range []string{"fail", "notwav", "big", "slow"} {
 		t.Run(mode, func(t *testing.T) {
+			// Only slow needs the timeout; elsewhere it could kill the helper before it counts its start.
+			if mode == "slow" {
+				lower(t, &speechTimeout, 500*time.Millisecond)
+			}
 			f := newVoiceFixture(t, mode)
 			for range 2 {
 				began := time.Now()
@@ -244,11 +247,16 @@ func TestAFailedSpeechProgramAnswers502AndIsNotCached(t *testing.T) {
 				if strings.Contains(string(body), "HELPER-OUTPUT") || strings.Contains(string(body), f.exe) || strings.Contains(string(body), filepath.Base(f.exe)) {
 					t.Errorf("the answer shows the output or the path: %q", body)
 				}
-				if d := time.Since(began); d > 10*time.Second {
+				d := time.Since(began)
+				if d > 10*time.Second {
 					t.Errorf("took %v", d)
 				}
+				// The timeout may stop the helper before it counts its start; waiting it out shows a run, not a cached error.
+				if mode == "slow" && d < speechTimeout {
+					t.Errorf("answered in %v, before the %v timeout", d, speechTimeout)
+				}
 			}
-			if n := f.starts(t); n != 2 {
+			if n := f.starts(t); mode != "slow" && n != 2 {
 				t.Errorf("%d starts; want 2, as errors are not cached", n)
 			}
 		})
