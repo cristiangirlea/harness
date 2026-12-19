@@ -32,7 +32,8 @@ index `scripts/verify.sh` checks; `docs/**/*.md` except `docs/plugins.md`, whose
 compares with its fixtures; `.png`, `.svg`, `.jpg`, `.jpeg`, `.gif` and `.webp` images under `docs/images/`; `server/README.md`;
 `server/deploy/README.md`; the list and its tests are in `scripts/docs-only.sh`)
 builds and tests nothing: CI's `changes` job decides, the required `test` jobs still report with
-their steps skipped, and the other jobs are skipped. Any other `.md` file counts as code.
+their steps skipped, and the other jobs are skipped except `privacy` and `changelog`, which run
+on every change. Any other `.md` file counts as code.
 A new `Fuzz*` target is added to both `ci.yml` and `.claude/skills/check/SKILL.md`, and every
 action in the workflows is pinned to a full commit hash with its version in a comment;
 `internal/archtest` fails otherwise.
@@ -55,8 +56,12 @@ See [SECURITY.md](SECURITY.md) for the security boundaries and private vulnerabi
 ## Release development
 
 Releases are cut by pushing a `v*` tag that matches `agent.Version` in
-`internal/agent/agent.go`: the release workflow runs the tests, builds with
-`.github/release.sh`, and publishes. Tags and releases are a maintainer's to create.
+`internal/agent/agent.go`: the release workflow takes the notes from the version's
+`## [X.Y.Z]` section of `CHANGELOG.md` (`scripts/release-notes`, which fails when the
+section is missing or empty, or holds a link it cannot point at the tag), runs the tests,
+builds with `.github/release.sh`, and publishes. CI's `changelog` job and `/check` run the
+same notes check for the declared version, so a version bump needs its section. Tags
+and releases are a maintainer's to create.
 A pushed `v*` tag cannot be moved or deleted (a GitHub ruleset refuses it). A tag
 on the wrong commit, or a release that needs a code fix, is followed by a new
 version: bump `agent.Version` and tag again. A workflow that failed for another

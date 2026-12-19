@@ -13,8 +13,8 @@ jobs:
   changes:
     # Whether this event changes anything but documentation (the allowlist in scripts/docs-only.sh).
     # Such a change builds and tests nothing: the required test jobs still run and report,
-    # skipping their steps, so the ruleset's checks pass; the other jobs are skipped. Anything
-    # unclear counts as code.
+    # skipping their steps, so the ruleset's checks pass; the other jobs are skipped, except
+    # privacy and changelog, which run on every change. Anything unclear counts as code.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     outputs:
@@ -168,6 +168,18 @@ jobs:
           go-version-file: go.mod
       - run: go test -count=1 ./scripts/privacy-check
       - run: bash scripts/privacy-check.sh
+
+  changelog:
+    # The release job takes its notes from the declared version's CHANGELOG.md section. It runs
+    # on every change, changelog-only ones included, since those are what can break the section.
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go run ./scripts/release-notes --changelog CHANGELOG.md
 
   server-unit:
     needs: changes
