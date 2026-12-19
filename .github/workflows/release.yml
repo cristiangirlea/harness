@@ -1,8 +1,9 @@
 name: release
 
 # A v* tag builds hrn for Linux, macOS and Windows on amd64 and arm64 and
-# publishes the binaries and their checksums as a GitHub release. The tests run
-# first, so a tag on a broken commit publishes nothing.
+# publishes the binaries and their checksums as a GitHub release whose notes are
+# the version's CHANGELOG.md section. The notes and the tests come first, so a tag
+# on a broken commit or without its section publishes nothing.
 
 on:
   push:
@@ -21,6 +22,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: notes
+        run: go run ./scripts/release-notes --tag "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --changelog CHANGELOG.md --out "$RUNNER_TEMP/notes.md"
       - run: go vet ./...
       - run: go test -count=1 ./...
       - name: build
@@ -28,4 +31,4 @@ jobs:
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

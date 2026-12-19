@@ -122,6 +122,8 @@ non-zero exit and an error object; be safe to re-run; call other scripts, never 
 - `scripts/privacy-check.sh`: Check tracked text files for personal folders, local work paths and narration of a person.
 - `scripts/privacy-check/main.go`: Check tracked text files for personal folders, local work paths and narration of a person.
 - `scripts/privacy-check/main_test.go`: Check the personal folder, local path and narration rules on fixture files.
+- `scripts/release-notes/main.go`: Write a release's notes from its CHANGELOG.md section, with repository links pinned to the tag.
+- `scripts/release-notes/main_test.go`: Check the release notes section, link rewriting, trailing link references and input errors.
 - `scripts/report-digest.sh`: Summarise a window of hrn runs: pass rate, cost, batch attempts and the largest tool output shape.
 - `scripts/report-digest/main.go`: Summarise a window of hrn runs: pass rate, cost, batch attempts and the largest tool output shape.
 - `scripts/report-digest/main_test.go`: Check the digest summary, caps, unknown costs, empty windows and input errors.

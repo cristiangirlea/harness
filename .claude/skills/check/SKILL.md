@@ -1,6 +1,6 @@
 ---
 name: check
-description: Run what CI runs on this module (vet, build, tests, fuzz, scripts, release dry run, gofmt) before a PR
+description: Run what CI runs on this module (vet, build, tests, fuzz, scripts, release and notes dry runs, gofmt) before a PR
 ---
 Run the steps in order from the repository root and stop at the first failure. Report each
 step's result in one line; on a failure, show the error text and fix it before re-running.
@@ -21,6 +21,7 @@ bash scripts/verify.sh --check
 bash scripts/comment-check.sh
 bash scripts/privacy-check.sh
 bash .github/release.sh
+go run ./scripts/release-notes --changelog CHANGELOG.md
 test -z "$(git ls-files -co --exclude-standard -- '*.go' | xargs -r gofmt -l)"
 ```
 
