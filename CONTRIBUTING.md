@@ -20,7 +20,8 @@ standard library, with no third-party modules or separate runtime to install.
 
 Read [AGENTS.md](AGENTS.md) for the complete checks, repository rules, and review/merge
 requirements before changing code. Tests use fake API servers and helper processes;
-do not make paid model calls as part of validation.
+do not make paid model calls as part of validation. A whole-package run of `internal/batch`
+with `-count` runs its tests in up to four processes at once; set `HRN_TEST_SHARDS=1` to keep it in one.
 
 The pull request template asks for the failure, change, evidence and review questions; closing fixes that change non-test Go code require an added or changed test, unless a maintainer applies the `no-repro` label.
 

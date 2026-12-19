@@ -15,5 +15,9 @@ paths:
 - A test that writes records sets `t.Setenv("HRN_HOME", t.TempDir())`, never the real
   `~/.hrn`. Git-backed tests (`internal/batch`, `internal/eval`, `internal/hrnmcp`) make their own
   repo in `t.TempDir()`. On Windows compare paths after `filepath.EvalSymlinks` (8.3 short names).
+- `internal/batch` deals a plain whole-package run over up to four copies of its test binary
+  (`shard_test.go`), since starting git is most of its time; each copy's output is printed when
+  it ends. `HRN_TEST_SHARDS=1` keeps it in one process; a run with `-run`, coverage or a cacheable
+  result is never split. A test there must not depend on another test having run before it.
 - A fuzzer crash: add the input as an `f.Add` seed or a `testdata/fuzz` file with the fix.
 - Locally `go test -count=3 -timeout 40m ./...`; `-race` needs cgo; on a PC without a C compiler it runs only in CI.
