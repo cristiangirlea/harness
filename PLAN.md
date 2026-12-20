@@ -308,8 +308,8 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   Nothing asserted changed, and the guard still scans before every git command.
   `scripts/check.sh` now prints a failing step's `FAIL` and `panic:` lines before its tail, which
   an early package's failure had scrolled out of. The split does not rescue a saturated machine,
-  where process starts are refused; the tests that fail there on wall-clock bounds are #1077 and
-  #1080. Tests and the check script only.
+  where process starts are refused; the tests that fail there on wall-clock bounds are #819,
+  #1077 and #1080. Tests and the check script only.
 - 2026-12-20: #1082, the two public access tests time a static file, not the home page
   (PR #1087). Both timed a request for `/`, and the home page looks every backend up on `PATH`
   for each request; under load those lookups outlasted the 2- and 5-second waits, though the
