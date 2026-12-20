@@ -524,6 +524,9 @@ func TestPublicAccessReportsLaterFetchFailureOncePerStreak(t *testing.T) {
 	}
 }
 
+// Long enough to end only a hang: neither test's order of events depends on it.
+const accessHang = 20 * time.Second
+
 func TestPublicAccessWaitsForTheFixturesFirstCertificateFetch(t *testing.T) {
 	f := newAccessFixture(t)
 	f.started = make(chan struct{})
@@ -537,7 +540,8 @@ func TestPublicAccessWaitsForTheFixturesFirstCertificateFetch(t *testing.T) {
 	h := New(context.Background(), f.opt)
 	token := f.validToken()
 	done := make(chan int, 1)
-	go func() { done <- f.request(h, "/", "harness.example.com", "", token).Code }()
+	// A static file: the home page looks every backend up on PATH, which is the machine's time, not the check's.
+	go func() { done <- f.request(h, "/static/watch.css", "harness.example.com", "", token).Code }()
 	select {
 	case <-f.started:
 	case code := <-done:
@@ -556,7 +560,7 @@ func TestPublicAccessWaitsForTheFixturesFirstCertificateFetch(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("request after certificates were ready = %d", code)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(accessHang):
 		t.Fatal("request did not resume after certificates were ready")
 	}
 	if got := f.fetches.Load(); got != 1 {
@@ -570,7 +574,8 @@ func TestPublicAccessKeepsKnownKeysAvailableDuringOneSlowRefresh(t *testing.T) {
 	f.release = make(chan struct{})
 	f.pauseAt.Store(2)
 	h := New(context.Background(), f.opt)
-	if got := f.request(h, "/", "harness.example.com", "", f.validToken()); got.Code != 200 {
+	// Static files keep the home page's backend lookups out of the timed request.
+	if got := f.request(h, "/static/watch.css", "harness.example.com", "", f.validToken()); got.Code != 200 {
 		t.Fatalf("initial request = %d", got.Code)
 	}
 	newKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -584,7 +589,7 @@ func TestPublicAccessKeepsKnownKeysAvailableDuringOneSlowRefresh(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		results <- f.request(h, "/", "harness.example.com", "", newToken).Code
+		results <- f.request(h, "/static/watch.css", "harness.example.com", "", newToken).Code
 	}()
 	<-f.started
 	f.extraKey.Store(newKey)
@@ -592,17 +597,17 @@ func TestPublicAccessKeepsKnownKeysAvailableDuringOneSlowRefresh(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- f.request(h, "/", "harness.example.com", "", newToken).Code
+			results <- f.request(h, "/static/watch.css", "harness.example.com", "", newToken).Code
 		}()
 	}
 	known := make(chan int, 1)
-	go func() { known <- f.request(h, "/", "harness.example.com", "", knownToken).Code }()
+	go func() { known <- f.request(h, "/static/watch.css", "harness.example.com", "", knownToken).Code }()
 	select {
 	case code := <-known:
 		if code != 200 {
 			t.Errorf("known key during refresh = %d", code)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(accessHang):
 		t.Error("known key waited for the certificate fetch")
 	}
 	close(f.release)
