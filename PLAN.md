@@ -297,6 +297,18 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-20: #1075, the orphan speech test no longer races its helper (PR #1079). It lowered the
+  speech timeout to 2 seconds, which under load killed the helper before the grandchild existed;
+  the cleanup then timed out waiting for it. The test keeps the default timeout, since `WaitDelay`
+  releases the answer, not the timeout. The helper leaves a marker once the grandchild has
+  started, and the 10-second bound counts from that marker, capped by the request's own time.
+  With 24 copies of the test binary at once the old test failed 23 of 120 runs and the new one
+  none; with `WaitDelay` removed it still fails. Test only.
+- 2026-12-19: #1066, the 502 speech test lowers the timeout for its `slow` mode only (PR #1073).
+  At 500 ms the helper could be killed before it counted its start, so the other three modes,
+  which end on their own, keep the default and count two starts. `slow` checks instead that each
+  answer took at least the timeout, which a cached error would not; it no longer proves that the
+  program started. Test only.
 - 2026-12-19: #1014, release notes come from CHANGELOG.md (PR #1072). The release workflow
   publishes the tag's section through `scripts/release-notes` instead of generated notes, with
   repository links pinned to the tag so they keep pointing at the released files. A link it
