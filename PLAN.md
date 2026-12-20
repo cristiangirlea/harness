@@ -297,6 +297,19 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-20: #1074, a whole-package run of the `batch` tests is dealt over up to four test
+  processes (PR #1086). The package starts about a hundred git processes per test, so its time
+  follows the cost of starting a process: 1 ms on a quiet Windows machine, 0.1 to 1 second on a
+  loaded one, where the package no longer fitted the 40-minute limit. `TestMain` lists the tests,
+  deals them into shares and runs each share in its own copy of the test binary;
+  `HRN_TEST_SHARDS` sets the count, and a run with `-run`, `-skip`, coverage or a cacheable
+  result is never split. On a quiet machine the package took 764 seconds in one process, 333 to
+  400 in four and 211 in eight; the default stays at four, the CPU count of the CI runners.
+  Nothing asserted changed, and the guard still scans before every git command.
+  `scripts/check.sh` now prints a failing step's `FAIL` and `panic:` lines before its tail, which
+  an early package's failure had scrolled out of. The split does not rescue a saturated machine,
+  where process starts are refused; the tests that fail there on wall-clock bounds are #1077 and
+  #1080. Tests and the check script only.
 - 2026-12-20: #1082, the two public access tests time a static file, not the home page
   (PR #1087). Both timed a request for `/`, and the home page looks every backend up on `PATH`
   for each request; under load those lookups outlasted the 2- and 5-second waits, though the
