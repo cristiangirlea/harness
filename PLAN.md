@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-20: #1078, the `hrnmcp` and `eval` tests read codex's quota from their temporary home
+  (PR #1083). With `CODEX_HOME` unset the quota check read the sessions under the user's home,
+  so seven `hrnmcp` tests failed on a machine whose real plan had under 10% of a window left: the
+  run moved to the partner before the scripted backend was called. `TestMain` now sets the
+  variable in both packages, as `batch`, `followup`, `watch` and `cmd/hrn` did, with a guard test
+  each. No eval test read a real home yet; its pinned runs reach the same check. A probe in the
+  quota reader found no other package's tests reading one. Tests only.
 - 2026-12-20: #1075, the orphan speech test no longer races its helper (PR #1079). It lowered the
   speech timeout to 2 seconds, which under load killed the helper before the grandchild existed;
   the cleanup then timed out waiting for it. The test keeps the default timeout, since `WaitDelay`
