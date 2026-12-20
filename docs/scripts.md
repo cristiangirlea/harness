@@ -70,7 +70,7 @@ keeps its existing behavior. No example may invoke it.
 `check.sh --list` prints the check skill's commands without executing them:
 each non-blank line of the first `bash` block in its `SKILL.md`. Normal
 execution stops on the first failure; steps run with stdin from `/dev/null`. Each check reports its step number;
-failures include at most 2,000 bytes of diagnostics. `test-summary.sh [file]`
+a failure prints the first 40 `FAIL`, `--- FAIL:` and `panic:` lines of the step's log, then its last 2,000 bytes. `test-summary.sh [file]`
 reads JSON test events from a file or stdin, counts terminal test events (including
 subtests, excluding package events), and returns at most 20 failure names,
 each at most 200 characters, plus `truncated`. Invalid input is an error.

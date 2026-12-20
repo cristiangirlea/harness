@@ -3,8 +3,8 @@
 # summary: Run the check skill commands in order, stopping on failure.
 # effects: read, write-workspace, exec
 # parameters: --list:bool=false
-# example: bash scripts/check.sh --list
-# hash: 5ab7c97fca0ff70ed0a4d2d96bc9bc0ae8ec18e2823c708d1c81d7361e32ee68
+# example: bash scripts/check_test.sh
+# hash: 268fc3cf0568852a9e2c1a26d12a0bc8a181f43e6a4d9259823751d5b2f67c4b
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if (( $# > 1 )) || [[ ${1:-} != '' && ${1:-} != --list ]]; then
@@ -26,6 +26,8 @@ while IFS= read -r step; do
     printf '{"step":%d,"result":"passed"}\n' "$number"
   else
     printf '{"error":"check step failed","step":%d}\n' "$number" >&2
+    # An early package's failure scrolls out of the tail behind the packages that pass after it.
+    grep -aE '^(FAIL|--- FAIL|panic:)' "$log" | head -n 40 >&2 || true
     tail -c 2000 "$log" >&2
     exit 1
   fi

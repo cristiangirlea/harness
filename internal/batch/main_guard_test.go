@@ -20,6 +20,9 @@ func TestMain(m *testing.M) {
 	}
 	helper := slices.ContainsFunc(os.Args, func(a string) bool { return strings.HasPrefix(a, "-test.run=^TestHelper") })
 	if !helper {
+		if code, split := splitRun(); split {
+			os.Exit(code)
+		}
 		os.Unsetenv(tools.GuardedVar)
 		// A temporary HRN_HOME, so no test reads the user's records or
 		// backends.json (#379); a test may still set its own with t.Setenv.
