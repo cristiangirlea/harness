@@ -28,6 +28,8 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		os.Setenv("HRN_HOME", home)
+		// Routing reads codex's sessions for its quota; the user's must not move a test's run.
+		os.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
 		code := m.Run()
 		os.RemoveAll(home)
 		os.Exit(code)
@@ -46,5 +48,12 @@ func TestTheTestsRunAgainstATemporaryHRNHome(t *testing.T) {
 	got, err := filepath.EvalSymlinks(home)
 	if home == "" || err != nil || !strings.HasPrefix(got, tmp) {
 		t.Fatalf("HRN_HOME = %q, want a directory under %s", home, tmp)
+	}
+}
+
+// The user's own codex quota could move a test's run to another backend.
+func TestTheTestsReadCodexSessionsFromTheTemporaryHome(t *testing.T) {
+	if got, want := os.Getenv("CODEX_HOME"), filepath.Join(os.Getenv("HRN_HOME"), "codex"); got != want {
+		t.Fatalf("CODEX_HOME = %q, want %q", got, want)
 	}
 }
