@@ -297,6 +297,14 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-20: #1082, the two public access tests time a static file, not the home page
+  (PR #1087). Both timed a request for `/`, and the home page looks every backend up on `PATH`
+  for each request; under load those lookups outlasted the 2- and 5-second waits, though the
+  access check had long finished. The tests now request `/static/watch.css`, which passes the
+  same guard, and the two waits share a 20-second bound that only ends a hang. With 24 copies of
+  the test binary at once the old tests failed 104 of 240 runs and the new ones none; with only
+  the page changed and the old waits kept they also failed none. With the access code broken on
+  purpose each test still fails. Tests only.
 - 2026-12-20: #1078, the `hrnmcp` and `eval` tests read codex's quota from their temporary home
   (PR #1083). With `CODEX_HOME` unset the quota check read the sessions under the user's home,
   so seven `hrnmcp` tests failed on a machine whose real plan had under 10% of a window left: the
