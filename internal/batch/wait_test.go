@@ -164,8 +164,9 @@ func TestAnAttemptWaitsForTheResetInsteadOfSkipping(t *testing.T) {
 func TestWithoutWaitLimitABothOutAttemptIsSkipped(t *testing.T) {
 	dir := initRepo(t)
 	standIn(t)
+	// An hour off: the batch must reach its limit check before the reset, however slowly the machine starts git.
 	for _, backend := range []string{"codex", "claude"} {
-		if err := limits.Note(backend, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Second)}); err != nil {
+		if err := limits.Note(backend, agent.Result{Status: agent.StatusLimited, LimitResets: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
