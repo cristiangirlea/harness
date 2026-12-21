@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/url"
 	"os"
@@ -401,6 +402,24 @@ func retry(f func() error) error {
 	return err
 }
 
+// Tests swap this to skip the waits.
+var renameSleep = time.Sleep
+
+// Windows refuses a rename over a file that is open, and writers that wait in step refuse each other again.
+func retryRename(rename func() error) error {
+	const budget = 3 * time.Second
+	for step, waited := 10*time.Millisecond, time.Duration(0); ; {
+		err := rename()
+		if err == nil || errors.Is(err, fs.ErrNotExist) || waited >= budget {
+			return err
+		}
+		pause := min(step/2+rand.N(step/2+1), budget-waited)
+		renameSleep(pause)
+		waited += pause
+		step = min(2*step, 200*time.Millisecond)
+	}
+}
+
 // Raw preserves file bytes for change detection while retrying Windows sharing conflicts.
 func Raw(home string) ([]byte, error) {
 	var data []byte
@@ -491,5 +510,5 @@ func saveUser(home string, p Prefs, inheritsEnabled bool) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return retry(func() error { return os.Rename(f.Name(), filepath.Join(home, "backends.json")) })
+	return retryRename(func() error { return os.Rename(f.Name(), filepath.Join(home, "backends.json")) })
 }
