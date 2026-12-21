@@ -463,6 +463,41 @@ func TestGatedClaudeIsRefusedOutsideYolo(t *testing.T) {
 	}
 }
 
+func TestGatedClaudeIsRefusedWithSkillsOn(t *testing.T) {
+	installFakeGate(t)
+	for name, tc := range map[string]struct {
+		o       Options
+		refused bool
+	}{
+		"skills on":                 {Options{Skills: Bool(true)}, true},
+		"skills on, lean set":       {Options{Skills: Bool(true), Lean: Bool(true)}, true},
+		"lean off":                  {Options{Lean: Bool(false)}, true},
+		"lean off, skills off":      {Options{Lean: Bool(false), Skills: Bool(false)}, true},
+		"default":                   {Options{}, false},
+		"skills off":                {Options{Skills: Bool(false)}, false},
+		"lean off, no skills":       {Options{Lean: Bool(false), NoSkills: true}, false},
+		"skills on, then no skills": {Options{Skills: Bool(true), NoSkills: true}, false},
+	} {
+		tc.o.Mode, tc.o.Gate = ModeYolo, true
+		res, _, rec := runGatedClaude(t, "routed", tc.o)
+		if !tc.refused {
+			if res.Status != StatusOK || rec == nil || !slices.Contains(rec.Args, "--disable-slash-commands") {
+				t.Errorf("%s: result = %s %q, started as %+v; want it run without skills", name, res.Status, res.Error, rec)
+			}
+			continue
+		}
+		if res.Status != StatusError || !strings.Contains(res.Error, "skills must be off") || !res.StartRefusal {
+			t.Errorf("%s: result = %s %q, start refusal %v; want refused", name, res.Status, res.Error, res.StartRefusal)
+		}
+		if rec != nil {
+			t.Errorf("%s: the CLI started", name)
+		}
+	}
+	if res, _, rec := runGatedClaude(t, "routed", Options{Mode: ModeYolo, Skills: Bool(true)}); rec == nil || slices.Contains(rec.Args, "--disable-slash-commands") {
+		t.Errorf("without the gate skills stay allowed: %s %q", res.Status, res.Error)
+	}
+}
+
 func TestGatedClaudeDoesNotStartWithoutTheGate(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	res, _, rec := runGatedClaude(t, "routed", Options{Mode: ModeYolo, Gate: true})

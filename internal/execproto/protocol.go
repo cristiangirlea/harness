@@ -232,7 +232,7 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 			return w.reject(req.AttemptID, "bad_request", "command_gate must be true or false")
 		}
 		if *t.CommandGate && t.Skills != nil && *t.Skills {
-			return w.reject(req.AttemptID, "unsupported", "command_gate cannot be honoured with skills on: a skill's own commands are not known to reach the gate")
+			return w.reject(req.AttemptID, "unsupported", "command_gate cannot be honoured with skills on: a skill's own commands do not reach the gate")
 		}
 	}
 	if err := agent.ValidateLimits(time.Duration(t.Timeout), t.MaxCostUSD, t.TaskBudget); err != nil {
