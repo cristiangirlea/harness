@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1015, `command_gate` on an exec task (PR #1096). `hello` lists it per mode in
+  `command_gate_modes`, apart from `options`, which cannot depend on the mode; a missing list means
+  the backend cannot gate, as with an older hrn. The gate's handshake also runs before `accepted`,
+  so a missing or older gate is `unavailable` and leaves no record. `command_gate` with
+  `skills: true` is refused, because whether commands embedded in a skill reach the gate's hook is
+  not known. claude and codex still detect a command that skipped the gate rather than prevent it,
+  and `$HRN_HOME/mcp.json` still loads on a gated task; the protocol document says both.
 - 2026-12-21: #1077, the best-of-k slot-bound test holds a candidate until a second one arrives
   (PR #1093). `TestBestOfKRespectsSlotBound` counts the candidates inside its stub backend at
   once, and the stub held each for a fixed 3 seconds. Slots of one repository are prepared one
