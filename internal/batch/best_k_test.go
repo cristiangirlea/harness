@@ -14,11 +14,65 @@ import (
 	"github.com/cristiangirlea/harness/internal/agent"
 )
 
-var bestKMu sync.Mutex
-var bestKActive, bestKPeak int
+// candidateGate counts the candidates inside the stub at once.
+type candidateGate struct {
+	mu           sync.Mutex
+	active, peak int
+	together     chan struct{} // closed once two candidates are inside, or nobody joined the first in time
+	closed       bool
+	join, hold   time.Duration
+}
+
+func newCandidateGate(join, hold time.Duration) *candidateGate {
+	return &candidateGate{together: make(chan struct{}), join: join, hold: hold}
+}
+
+// open ends the wait for a second candidate; the caller holds mu.
+func (g *candidateGate) open() {
+	if !g.closed {
+		g.closed = true
+		close(g.together)
+	}
+}
+
+// pass holds a candidate inside until a second one is there too, however slowly slots are prepared.
+func (g *candidateGate) pass(ctx context.Context) {
+	g.mu.Lock()
+	g.active++
+	g.peak = max(g.peak, g.active)
+	if g.active > 1 {
+		g.open()
+	}
+	join := g.join
+	g.mu.Unlock()
+	select {
+	case <-g.together:
+	case <-ctx.Done():
+	case <-time.After(join):
+		g.mu.Lock()
+		g.open()
+		g.mu.Unlock()
+	}
+	// More candidates pile up during the hold, which is what tests the upper bound.
+	time.Sleep(g.hold)
+	g.mu.Lock()
+	g.active--
+	g.mu.Unlock()
+}
+
+func (g *candidateGate) seen() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.peak
+}
+
+// bestKJoin only ends a run where candidates never overlap; it is far longer than any slot takes.
+const bestKJoin, bestKHold = 5 * time.Minute, 3 * time.Second
+
+var bestKGate = newCandidateGate(bestKJoin, bestKHold)
 
 func init() {
-	agent.Register(stub{"wb-best-k", func(_ context.Context, task agent.Task) agent.Result {
+	agent.Register(stub{"wb-best-k", func(ctx context.Context, task agent.Task) agent.Result {
 		if task.Purpose == "plan" {
 			switch {
 			case strings.Contains(task.Prompt, "BRACKET_TEST"):
@@ -36,16 +90,7 @@ func init() {
 			}
 		}
 		if strings.Contains(task.Prompt, "CAP_TEST\n\n") {
-			bestKMu.Lock()
-			bestKActive++
-			if bestKActive > bestKPeak {
-				bestKPeak = bestKActive
-			}
-			bestKMu.Unlock()
-			time.Sleep(3 * time.Second)
-			bestKMu.Lock()
-			bestKActive--
-			bestKMu.Unlock()
+			bestKGate.pass(ctx)
 		}
 		n := int64(10)
 		if strings.Contains(task.Prompt, "PASS") {
@@ -109,9 +154,7 @@ func TestBestOfKExecution(t *testing.T) {
 
 func TestBestOfKRespectsSlotBound(t *testing.T) {
 	dir := initRepo(t)
-	bestKMu.Lock()
-	bestKActive, bestKPeak = 0, 0
-	bestKMu.Unlock()
+	bestKGate = newCandidateGate(bestKJoin, bestKHold)
 	res, err := Run(context.Background(), Spec{Dir: dir, Backend: "wb-best-k", Parallel: 2, Worktrees: WorktreesSlots, RetryK: 5, Gate: []string{"test -f pass.txt"}, Tasks: []Task{{ID: "one", Prompt: "CAP_TEST"}, {ID: "two", Prompt: "CAP_TEST"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -121,11 +164,56 @@ func TestBestOfKRespectsSlotBound(t *testing.T) {
 			t.Errorf("result: %+v", tr)
 		}
 	}
-	bestKMu.Lock()
-	peak := bestKPeak
-	bestKMu.Unlock()
-	if peak < 2 || peak > 5 {
+	if peak := bestKGate.seen(); peak < 2 || peak > 5 {
 		t.Errorf("peak candidate activity = %d, want 2..5", peak)
+	}
+}
+
+// passWithin fails the test when a candidate is still inside after a wait that only ends a hang.
+func passWithin(t *testing.T, g *candidateGate, stuck string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		g.pass(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal(stuck)
+	}
+}
+
+func TestACandidateStaysInTheBestOfKStubUntilASecondArrives(t *testing.T) {
+	g := newCandidateGate(time.Hour, 0)
+	first := make(chan struct{})
+	go func() {
+		g.pass(context.Background())
+		close(first)
+	}()
+	select {
+	case <-first:
+		t.Fatal("the first candidate left before a second arrived")
+	case <-time.After(200 * time.Millisecond):
+	}
+	passWithin(t, g, "the second candidate waited though the first was inside")
+	select {
+	case <-first:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the second candidate's arrival did not release the first")
+	}
+	if peak := g.seen(); peak != 2 {
+		t.Errorf("peak = %d, want 2", peak)
+	}
+}
+
+func TestALoneCandidateLeavesTheBestOfKStubWhenNobodyJoins(t *testing.T) {
+	g := newCandidateGate(20*time.Millisecond, 0)
+	passWithin(t, g, "a lone candidate was never let go")
+	g.join = time.Hour
+	passWithin(t, g, "a later candidate waited again after the gate gave up")
+	if peak := g.seen(); peak != 1 {
+		t.Errorf("peak = %d, want 1", peak)
 	}
 }
 
