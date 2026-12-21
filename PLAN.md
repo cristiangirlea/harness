@@ -297,6 +297,25 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1085, `hrn plugin install` waits out a brief hold on the staged folder on
+  Windows (PR #1101). The install's last step renamed `.staging-*` to the plugin's folder
+  once, and Windows refuses a folder rename while any program has a file inside it open, also
+  with full sharing. A probe outside hrn showed where the hold comes from: a new executable
+  written, run to its exit and its folder renamed at once was refused 12 times in 9,600 with
+  32 such loops running, each time for 10 to 50 ms, while a running program inside did not
+  block the rename, a just-written record file never did (0 in 84,000), and the just-run file
+  itself could always be renamed (0 in 19,200). So only the first install's folder rename is
+  retried: while Windows reports it held, with a pause growing from 10 to 200 ms, for two
+  seconds at most, the shape of the batch result's rename. Other errors and other systems get
+  one try as before. Which program holds the file was not traced.
+- 2026-12-21: #996, `hrn plugin install` sends `GITHUB_TOKEN` to the release API when it is set
+  (PR #1100), and CI's pinned plugin step passes the workflow's own token. The step had failed
+  two pull requests with GitHub's anonymous limit, which is counted per address and shared by
+  hosted runners; the entry for the pinned plugin had left token support for this case. As in
+  `hrn update` the token goes to the API request only, never to the downloads, and a started
+  plugin does not receive it: the guard's environment withholds it, now pinned by a test.
+  An expired token in the environment fails the install with 401 where an anonymous request
+  would have worked.
 - 2026-12-21: #1015, `command_gate` on an exec task (PR #1096). `hello` lists it per mode in
   `command_gate_modes`, apart from `options`, which cannot depend on the mode; a missing list means
   the backend cannot gate, as with an older hrn. The gate's handshake also runs before `accepted`,
