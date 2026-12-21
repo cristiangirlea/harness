@@ -66,7 +66,7 @@ For the shapes and compatibility rules of `--json` output, see [Versioned JSON o
 | `hrn ws issues [--json] [--free owner/name#N]` | The issue leases: state (`held`, `held by pull request`, `stale`, `released`), holder, run, backend, branch, pull request and since; `--free` removes one no running process holds (see [Issue leases](workspaces.md#issue-leases)). |
 | `hrn plugin list [--json]` | List available plugins without starting them (see [Plugins](plugins.md#plugins-in-hrn)). |
 | `hrn plugin info <name> [--json]` | Show a plugin's version, protocol, executable hash and capabilities (see [Plugins](plugins.md#plugins-in-hrn)). |
-| `hrn plugin install <name\|owner/repo>[@tag] [--name NAME] [--json]` | Download, verify and install a plugin from a release (see [Plugins](plugins.md#plugins-in-hrn)). |
+| `hrn plugin install <name\|owner/repo>[@tag] [--name NAME] [--json]` | Download, verify and install a plugin from a release; reads `GITHUB_TOKEN` for the release API (see [Plugins](plugins.md#plugins-in-hrn)). |
 | `hrn plugin call <name> <capability> [--input JSON \| --input-file FILE] [--timeout D] [--json]` | Call a capability and record the run (see [Plugins](plugins.md#plugins-in-hrn)). |
 | `hrn scripts hint` | A Claude Code PreToolUse hook that reads the payload on stdin and names the kept script whose `matches:` header covers the inline script a command is about to run; advice only, silent otherwise (see [The hint hook](scripts.md#the-hint-hook)). |
 
@@ -227,7 +227,8 @@ file, cannot use the policy or does not answer protocol `adanext-exec/1` stops t
 runs ungated. It is off by default and in JSON is `command_gate` (a batch spec's `gate` is its
 list of check commands), in run options, batch specs/tasks and MCP run inputs. A run continued
 with `--continue` does not inherit it: pass `--gate` again. On claude and codex it needs `--mode yolo`
-and is refused otherwise; gemini, opencode and agy refuse it, since their commands do
+and is refused otherwise; on claude it is also refused with skills on (`--skills`, or `--lean=false`
+without `--no-skills`), since a skill's embedded commands do not reach the gate; gemini, opencode and agy refuse it, since their commands do
 not reach the gate yet ([the design](terminal-through-the-gate.md)). In a batch it also runs
 the spec's gate commands through the binary, under a policy with no guard rules
 ([batches](batches.md#batches)).

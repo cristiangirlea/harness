@@ -119,7 +119,8 @@ func stagePluginRelease(ctx context.Context, root, name, source, requestedTag st
 	if requestedTag != "" {
 		api = pluginReleaseAPIBase + "/repos/" + source + "/releases/tags/" + url.PathEscape(requestedTag)
 	}
-	release := update.ReleaseSource{API: api, Asset: func(tag, goos, goarch string) string {
+	// GITHUB_TOKEN lifts the anonymous API limit; it goes to the API only and is never printed.
+	release := update.ReleaseSource{API: api, Token: os.Getenv("GITHUB_TOKEN"), Asset: func(tag, goos, goarch string) string {
 		if !pluginReleaseTag.MatchString(tag) {
 			return ""
 		}
@@ -191,7 +192,7 @@ func publishPluginInstall(root, stage, stagedExe, targetExe string, record plugi
 	}
 	switch target, err := os.Lstat(targetDir); {
 	case errors.Is(err, os.ErrNotExist):
-		return os.Rename(stage, targetDir)
+		return renameStage(stage, targetDir)
 	case err != nil:
 		return err
 	case !target.IsDir():
@@ -212,7 +213,7 @@ func publishPluginInstall(root, stage, stagedExe, targetExe string, record plugi
 		if backup != "" {
 			_ = os.Remove(backup)
 		}
-		if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.Errno(32))) {
+		if heldOnWindows(err) {
 			return fmt.Errorf("cannot replace %s: close the running plugin if it is in use and retry: %w", targetExe, err)
 		}
 		return err
@@ -230,6 +231,31 @@ func publishPluginInstall(root, stage, stagedExe, targetExe string, record plugi
 		_ = os.Remove(backup)
 	}
 	return nil
+}
+
+// Tests swap these to hold the staged folder and to skip the waits.
+var (
+	stageRename      = os.Rename
+	stageRenameSleep = time.Sleep
+)
+
+// Windows refuses to rename a folder while another program, such as a scanner, has a file in it open.
+func renameStage(stage, target string) error {
+	const budget = 2 * time.Second
+	for delay, waited := 10*time.Millisecond, time.Duration(0); ; {
+		err := stageRename(stage, target)
+		if err == nil || !heldOnWindows(err) || waited >= budget {
+			return err
+		}
+		pause := min(delay, budget-waited)
+		stageRenameSleep(pause)
+		waited += pause
+		delay = min(2*delay, 200*time.Millisecond)
+	}
+}
+
+func heldOnWindows(err error) bool {
+	return runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.Errno(32)))
 }
 
 // Keep the previous executable available until both replacements succeed.

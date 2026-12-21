@@ -294,13 +294,18 @@ removing a leading `hrn-`. Use `--name` to specify another name. A short name ne
 in the effective [plugin settings](backends.md#plugin-settings). Use `@tag` to select a release.
 Without it, hrn uses the latest release. The tag can contain up to 64 ASCII letters, digits,
 dots, underscores, plus signs and hyphens, and cannot start with a dot.
+A `GITHUB_TOKEN` in the environment is sent with the request to GitHub's release API, which
+allows more requests than an anonymous one; it is never sent with the downloads, never printed,
+and withheld from the plugin like every other secret.
 
 Publish `hrn-<name>_<version>_<os>_<arch>` with an `.exe` suffix on Windows, plus a
 `SHA256SUMS` file listing the binary's digest. The version in the asset name is the release tag
 with a leading `v` removed. hrn verifies the checksum, stages the executable under
 `$HRN_HOME/plugins/`, and starts it for a handshake that must report the requested name.
 A failed download, checksum or handshake cleans up staging and leaves any previous
-installation in place.
+installation in place. On Windows the staged folder cannot be moved into place while another
+program, such as a scanner, has the new executable open; hrn waits for up to two seconds, then
+fails with the error and cleans up.
 
 A successful install can replace an existing copy. It writes `install.json` beside the
 executable with the source repository, release tag, asset name, SHA-256 digest and UTC
@@ -355,8 +360,9 @@ each platform's SHA-256: it compares the release's `SHA256SUMS` with the pin bef
 tag or a replaced asset fails instead of running. hrn fetches the release a second time to
 install it; an asset swapped between the two fetches runs once, for the handshake, before the
 check of the installed executable fails. CI runs it on Linux and Windows, and so does
-the check skill. A broken plugin release does not move the pin; the tag and the hashes change
-only in a pull request.
+the check skill. In CI the step passes the workflow's own token as `GITHUB_TOKEN`, because
+hosted runners share addresses and GitHub counts anonymous API requests per address. A broken
+plugin release does not move the pin; the tag and the hashes change only in a pull request.
 
 ## Using the Go package
 

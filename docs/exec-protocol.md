@@ -49,7 +49,8 @@ hrn       -> result                (always the last line after accepted; then ex
     "efforts":["low","medium","high","xhigh","max"],
     "sessions":"fork",
     "options":["model","mode","effort","timeout","mcp"],
-    "approvals":false}
+    "approvals":false,
+    "command_gate_modes":["yolo"]}
  ]}
 ```
 
@@ -70,6 +71,11 @@ hrn       -> result                (always the last line after accepted; then ex
   honours. A task that sets any other optional field is rejected as `unsupported`. A field counts
   as set when it is present, even with a zero or empty value (`"max_turns":0`, `"mcp":[]`), so a
   caller leaves out what it does not mean to set.
+- `command_gate_modes` lists the modes in which the backend honours `command_gate`: every listed
+  mode for `api`, `yolo` for `claude` and `codex`. It is left out when there is none, so a caller
+  that needs the gate refuses a backend whose list is missing or lacks the mode. `command_gate`
+  is not repeated in `options`, which cannot say that it depends on the mode. The list says what
+  hrn can route, not that the gate is installed; `start` checks that.
 
 Claude review and test tasks default to 30 max turns when `max_turns` is omitted or zero.
 A negative `max_turns` disables that default and leaves the Claude CLI unlimited; a positive
@@ -97,6 +103,24 @@ value sets the limit. When the default is applied, an `info` event announces it.
   CLI's skills and slash commands in a lean run. Omitting it or setting it to `false` keeps
   them disabled. A continuation uses the new task's setting. Other backends and worker mode
   reject the field as `unsupported` whenever it is present, even as `false`.
+- `command_gate` is an optional boolean: `true` runs the task's commands through the
+  `adanext-exec` binary in PATH, as `hrn run --gate` does (see [The command
+  gate](permissions.md#the-command-gate) for how, and for what it does not cover). Where the
+  backend's `command_gate_modes` lacks the task's mode, and in worker mode, the field is rejected
+  as `unsupported` whenever it is present, even as `false`; `null` is `bad_request`. `true` with
+  `skills: true` is `unsupported` too, since a skill's own commands do not reach the
+  gate. With `true`, hrn tries the gate before `accepted`: a binary that is missing or does not
+  speak `adanext-exec/1` is rejected as `unavailable`. The backend checks again before it starts
+  anything, and a failure there, such as a gate without the Claude Code hook, ends the accepted
+  run with status `error` and nothing started. On `claude` and `codex` a command that skipped the
+  gate during the run (hooks turned off in a settings file, for instance) is detected, not
+  prevented: hrn stops the run, but that command may have run. Such a run has an `error` event or
+  a result error starting `gate: stopped: `, and is not one to repeat blindly. MCP servers' tools
+  never pass the gate, and `$HRN_HOME/mcp.json` is loaded whenever it exists, also when `mcp` is
+  left out or empty; a supervisor that needs every command gated uses an `HRN_HOME` without that
+  file. `accepted.requested.command_gate` echoes the field when it was set, and the run record
+  keeps `task.command_gate`. A continuation does not inherit it: the supervisor states it, as it
+  states the mode.
 - `continue_run_id` continues a finished run, as `hrn run --continue` does; `accepted` says how
   (`notes`). A continuation is never routed: with `backend` omitted it stays on the earlier run's
   backend, and its record carries no `route_note`.
@@ -137,7 +161,8 @@ value sets the limit. When the default is applied, an `info` event announces it.
 A rejected start creates no run record. Codes: `bad_request` (malformed line, missing or unknown
 field, bad attempt id or bad model id), `unsupported` (a mode, effort or option the backend cannot
 honour, or a backend disabled by the worker's preference), `unavailable` (the backend's CLI or
-credentials are not found, every eligible account of the backend is at its usage limit, or the
+credentials are not found, `command_gate` is on and the gate is missing or fails its handshake,
+every eligible account of the backend is at its usage limit, or the
 opted-in local api is not used because `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set), `storage` (the run record could not be created or the worker's backend
 preference could not be loaded). Preference failure messages do not disclose local paths. The
 preference is checked again for the resolved backend at start. hrn exits 2 after `rejected`.

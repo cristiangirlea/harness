@@ -82,6 +82,10 @@ type CLIBackend struct {
 	limits bool
 	// gateRoute routes this CLI's commands through the gate; nil refuses --gate.
 	gateRoute func(ctx context.Context, t Task, gate, policy string) (args []string, done func(), err error)
+	// gateRefuses says why a run cannot be routed, before anything starts; nil refuses nothing.
+	gateRefuses func(Task) error
+	// gateModes are the modes gateRoute takes; it refuses the others.
+	gateModes []Mode
 	// newGateParse reads the stream of a gated run.
 	newGateParse func(gate, policy string) func(line []byte, emit func(Event), res *Result) bool
 	// gateArgsAt places the route's options; nil appends them.
@@ -129,6 +133,7 @@ func (c *CLIBackend) Capabilities() Capabilities {
 			caps.Sessions = "resume"
 		}
 	}
+	caps.CommandGateModes = append(caps.CommandGateModes, c.gateModes...)
 	return caps
 }
 
@@ -238,6 +243,11 @@ func (c *CLIBackend) run(ctx context.Context, task Task, emit func(Event)) Resul
 	// A CLI whose commands cannot reach the gate is refused rather than run ungated.
 	if task.Gate && c.gateRoute == nil {
 		return refuse(fmt.Errorf("gate: the %s backend's commands do not run through %s yet; use the api, claude or codex backend, or run without --gate", c.name, tools.GateName))
+	}
+	if task.Gate && c.gateRefuses != nil {
+		if err := c.gateRefuses(task); err != nil {
+			return refuse(err)
+		}
 	}
 	if task.NoTools && !c.mapsNoTools {
 		return refuse(fmt.Errorf("no_tools is not supported by the %s backend", c.name))

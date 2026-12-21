@@ -135,6 +135,47 @@ func installFakeGate(t *testing.T) string {
 	return dir
 }
 
+func TestABackendListsExactlyTheModesItsGateRouteTakes(t *testing.T) {
+	gate := installFakeGate(t)
+	path, err := tools.FindGate(t.Context(), os.Environ(), "")
+	if err != nil {
+		t.Fatalf("fake gate in %s: %v", gate, err)
+	}
+	policy, done, err := tools.WriteGatePolicy(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	routed := 0
+	for _, name := range Names() {
+		b, _ := Get(name)
+		cli, ok := b.(*CLIBackend)
+		if !ok {
+			continue
+		}
+		listed := BackendCapabilities(b).CommandGateModes
+		if cli.gateRoute == nil {
+			if len(listed) != 0 {
+				t.Errorf("%s has no gate route but lists %v", name, listed)
+			}
+			continue
+		}
+		routed++
+		for _, mode := range []Mode{ModeReadOnly, ModeAsk, ModeAuto, ModeYolo} {
+			_, remove, err := cli.gateRoute(t.Context(), Task{Dir: t.TempDir(), Options: Options{Mode: mode}}, path, policy)
+			if remove != nil {
+				remove()
+			}
+			if (err == nil) != slices.Contains(listed, mode) {
+				t.Errorf("%s in %s: route error %v, but the listed modes are %v", name, mode, err, listed)
+			}
+		}
+	}
+	if routed == 0 {
+		t.Fatal("no backend routes its commands through the gate")
+	}
+}
+
 func TestCommandGateOptionParsesRoundTripsAndInherits(t *testing.T) {
 	var o Options
 	fs := flag.NewFlagSet("gate", flag.ContinueOnError)

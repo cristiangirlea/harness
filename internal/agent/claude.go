@@ -67,7 +67,7 @@ func NewClaudeBackend() *CLIBackend {
 				// One argument, so text starting with a dash is never read as a flag.
 				a = append(a, appendSystemPromptFlag+"="+t.AppendSystemPrompt)
 			}
-			if t.NoSkills || (t.IsLean() && (t.Skills == nil || !*t.Skills)) {
+			if !claudeSkillsOn(t) {
 				a = append(a, "--disable-slash-commands")
 			}
 			if !t.AllowDangerous {
@@ -84,6 +84,8 @@ func NewClaudeBackend() *CLIBackend {
 		parse:        parseClaudeStream,
 		newParse:     newClaudeParse,
 		gateRoute:    claudeGateRoute,
+		gateRefuses:  claudeGateRefuses,
+		gateModes:    []Mode{ModeYolo},
 		newGateParse: newClaudeGateParse,
 		gateLine: func(gate string) string {
 			return "gate: Bash and PowerShell commands run through " + gate + "; MCP servers' tools are not routed"
@@ -107,6 +109,12 @@ func NewClaudeBackend() *CLIBackend {
 		fileRules:        true,
 	}
 }
+
+// claudeSkillsOn reports whether claude starts with skills and slash commands.
+func claudeSkillsOn(t Task) bool {
+	return !t.NoSkills && (!t.IsLean() || t.Skills != nil && *t.Skills)
+}
+
 func newestVersionDir(root, exe string) []string {
 	entries, err := os.ReadDir(root)
 	if err != nil {
