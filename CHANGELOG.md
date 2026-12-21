@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `hrn exec` takes `command_gate` on a task, so a supervising program can have that task's commands
+  run through `adanext-exec`. `hello` lists the modes that can honour it per backend
+  (`command_gate_modes`), and a task that cannot be gated is rejected instead of run without it
+  ([exec protocol](docs/exec-protocol.md)).
+
 ## [0.3.0] - 2026-12-19
 
 Changes merged before this file was kept are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0).
