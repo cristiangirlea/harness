@@ -159,7 +159,7 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	if err != nil {
 		return w.reject(req.AttemptID, "storage", "cannot load worker backend preferences")
 	}
-	opts := agent.Options{Model: t.Model, Mode: t.Mode, Effort: t.Effort, Timeout: t.Timeout, MaxTurns: t.MaxTurns, MCP: t.MCP, Skills: t.Skills, MaxCostUSD: t.MaxCostUSD, TaskBudget: t.TaskBudget}
+	opts := agent.Options{Model: t.Model, Mode: t.Mode, Effort: t.Effort, Timeout: t.Timeout, MaxTurns: t.MaxTurns, MCP: t.MCP, Skills: t.Skills, Gate: t.CommandGate != nil && *t.CommandGate, MaxCostUSD: t.MaxCostUSD, TaskBudget: t.TaskBudget}
 	var routed *runlog.RoutedBy
 	var routeNote string
 	if t.ContinueRunID != "" {
@@ -205,7 +205,7 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	if !preferences.Enabled(t.Backend) {
 		return w.reject(req.AttemptID, "unsupported", "backend disabled by worker preference")
 	}
-	caps := agent.BackendCapabilities(b)
+	caps := capabilities(b, worker)
 	if t.Mode == agent.ModeAsk || !slices.Contains(caps.Modes, t.Mode) {
 		return w.reject(req.AttemptID, "unsupported", "backend cannot enforce mode "+string(t.Mode))
 	}
@@ -221,6 +221,18 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	for _, option := range []string{"model", "mode", "effort", "timeout", "max_turns", "mcp", "skills"} {
 		if _, set := fields.Task[option]; set && !slices.Contains(caps.Options, option) {
 			return w.reject(req.AttemptID, "unsupported", "backend cannot honour option "+option)
+		}
+	}
+	if _, set := fields.Task["command_gate"]; set {
+		if !slices.Contains(caps.CommandGateModes, t.Mode) {
+			return w.reject(req.AttemptID, "unsupported", fmt.Sprintf("the %s backend cannot honour option command_gate in mode %s", t.Backend, t.Mode))
+		}
+		// null decodes as unset, which would run a task its caller may believe is gated.
+		if t.CommandGate == nil {
+			return w.reject(req.AttemptID, "bad_request", "command_gate must be true or false")
+		}
+		if *t.CommandGate && t.Skills != nil && *t.Skills {
+			return w.reject(req.AttemptID, "unsupported", "command_gate cannot be honoured with skills on: a skill's own commands are not known to reach the gate")
 		}
 	}
 	if err := agent.ValidateLimits(time.Duration(t.Timeout), t.MaxCostUSD, t.TaskBudget); err != nil {
@@ -274,6 +286,11 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	if _, err := b.Detect(); err != nil {
 		return w.reject(req.AttemptID, "unavailable", err.Error())
 	}
+	if task.Gate {
+		if err := checkGate(ctx, task); err != nil {
+			return w.reject(req.AttemptID, "unavailable", err.Error())
+		}
+	}
 	routeNote = plan.RetrievalNote(routeNote)
 	rec, err := create(t.Backend, task, t.ContinueRunID, plan.Route(), routed, routeNote)
 	if err != nil {
@@ -285,8 +302,12 @@ func runMode(ctx context.Context, in io.Reader, out io.Writer, now func() time.T
 	if warning := plan.ContextWarning(); warning != "" {
 		notes = append(notes, warning)
 	}
+	requested := map[string]any{"backend": t.Backend, "model": task.Model, "mode": t.Mode, "effort": t.Effort}
+	if t.CommandGate != nil {
+		requested["command_gate"] = task.Gate
+	}
 	if !w.write("accepted", map[string]any{
-		"requested": map[string]any{"backend": t.Backend, "model": task.Model, "mode": t.Mode, "effort": t.Effort},
+		"requested": requested,
 		"continues": t.ContinueRunID, "notes": notes,
 	}) {
 		_ = rec.Close(agent.Result{Backend: t.Backend, Status: agent.StatusCanceled, Error: "stdout failed before backend started"})
@@ -479,6 +500,7 @@ type taskRequest struct {
 	TaskBudget        int            `json:"task_budget"`
 	MCP               []string       `json:"mcp"`
 	Skills            *bool          `json:"skills,omitempty"`
+	CommandGate       *bool          `json:"command_gate,omitempty"`
 	ContinueRunID     string         `json:"continue_run_id"`
 	Purpose           string         `json:"purpose"`
 	Fresh             *bool          `json:"fresh,omitempty"`
@@ -557,7 +579,7 @@ func checkTaskKeys(data json.RawMessage, worker bool) error {
 	if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
 	}
-	names := []string{"prompt", "dir", "backend", "mode", "model", "effort", "timeout", "max_turns", "mcp", "skills", "continue_run_id", "purpose", "fresh", "retrieval_refresh"}
+	names := []string{"prompt", "dir", "backend", "mode", "model", "effort", "timeout", "max_turns", "mcp", "skills", "command_gate", "continue_run_id", "purpose", "fresh", "retrieval_refresh"}
 	if worker {
 		names = append(names, "max_cost_usd", "task_budget", "retrieval", "retrieval_tenant", "retrieval_project", "retrieval_revision", "retrieval_version")
 	}
@@ -754,7 +776,7 @@ func hello(worker bool) map[string]any {
 			Available bool   `json:"available"`
 			Detail    string `json:"detail"`
 			agent.Capabilities
-		}{name, available, detail, agent.BackendCapabilities(b)})
+		}{name, available, detail, capabilities(b, worker)})
 	}
 	revision := "unknown"
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -769,6 +791,26 @@ func hello(worker bool) map[string]any {
 		"hrn":    map[string]string{"version": agent.Version, "revision": revision, "go": runtime.Version()},
 		"limits": map[string]int{"max_input_line": MaxInputLine, "max_event_text": MaxEventText},
 	}
+}
+
+// capabilities is what exec offers of a backend; a worker's task has no command tool to gate.
+func capabilities(b agent.Backend, worker bool) agent.Capabilities {
+	caps := agent.BackendCapabilities(b)
+	if worker {
+		caps.CommandGateModes = nil
+	}
+	return caps
+}
+
+// checkGate tries the gate before the start is accepted; the backend tries it again when it runs.
+func checkGate(ctx context.Context, task agent.Task) error {
+	policy, done, err := tools.WriteGatePolicy(task.AllowDangerous)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = tools.FindGate(ctx, append(os.Environ(), task.ChildEnv...), policy)
+	return err
 }
 
 func nonWorkerBackend(b agent.Backend, p prefs.Prefs, plan followup.Plan) (agent.Backend, error) {

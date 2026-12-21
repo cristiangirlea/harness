@@ -147,7 +147,7 @@ func (ws *Workspace) guardRule(command string) string {
 func FindGate(ctx context.Context, env []string, policy string) (string, error) {
 	path, err := exec.LookPath(GateName)
 	if err != nil {
-		return "", fmt.Errorf("gate: %s is not in PATH (%v); install it, or run without --gate", GateName, err)
+		return "", fmt.Errorf("gate: %s is not in PATH (%v); install it first", GateName, err)
 	}
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".bat" || ext == ".cmd" {
 		return "", fmt.Errorf("gate: %s is a batch file, whose arguments cmd.exe parses again; install the %s program itself", path, GateName)

@@ -84,6 +84,7 @@ func NewClaudeBackend() *CLIBackend {
 		parse:        parseClaudeStream,
 		newParse:     newClaudeParse,
 		gateRoute:    claudeGateRoute,
+		gateModes:    []Mode{ModeYolo},
 		newGateParse: newClaudeGateParse,
 		gateLine: func(gate string) string {
 			return "gate: Bash and PowerShell commands run through " + gate + "; MCP servers' tools are not routed"
