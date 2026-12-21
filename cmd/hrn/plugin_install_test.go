@@ -17,8 +17,16 @@ import (
 	"github.com/cristiangirlea/harness/internal/prefs/prefstest"
 )
 
+// pluginAPIAuth is the Authorization header of the last release API request the fake saw.
+var pluginAPIAuth atomic.Value
+
+const fakeGitHubToken = "test-token-not-a-secret"
+
 func fakePluginRelease(t *testing.T, tag, endpoint, problem string) (*atomic.Int32, string) {
 	t.Helper()
+	// A token in the developer's own environment must not reach the fake or change a test.
+	t.Setenv("GITHUB_TOKEN", "")
+	pluginAPIAuth.Store("")
 	var binary []byte
 	if endpoint != "" && problem != "missing asset" && problem != "missing sums" {
 		exe, err := os.Executable()
@@ -38,8 +46,10 @@ func fakePluginRelease(t *testing.T, tag, endpoint, problem string) (*atomic.Int
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		if r.Header.Get("Authorization") != "" {
-			t.Error("plugin release request sent credentials")
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			pluginAPIAuth.Store(r.Header.Get("Authorization"))
+		} else if r.Header.Get("Authorization") != "" {
+			t.Errorf("the download of %s sent credentials", r.URL.Path)
 		}
 		switch {
 		case endpoint != "" && r.URL.Path == endpoint:
@@ -128,6 +138,46 @@ func TestPluginInstallMakesTheVerifiedPluginAvailableForCallsAndListing(t *testi
 	out, _, err = runPluginCommand(t, "", 0, "list", "--json")
 	if err != nil || !strings.Contains(out, `"name":"echo"`) || strings.Contains(out, `"source"`) {
 		t.Fatalf("list with broken metadata = %s, %v", out, err)
+	}
+}
+
+func TestPluginInstallSendsTheTokenToTheReleaseAPIOnlyWhenItIsSet(t *testing.T) {
+	useEmptyPluginHome(t)
+	prefstest.OrgPath(t)
+	fakePluginRelease(t, "v1.2.3", "/repos/owner/hrn-echo/releases/latest", "")
+	if _, _, err := runPluginCommand(t, "", 0, "install", "owner/hrn-echo", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pluginAPIAuth.Load(); got != "" {
+		t.Fatalf("without GITHUB_TOKEN the API request carried %q", got)
+	}
+	t.Setenv("GITHUB_TOKEN", fakeGitHubToken)
+	out, log, err := runPluginCommand(t, "", 0, "install", "owner/hrn-echo", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pluginAPIAuth.Load(); got != "Bearer "+fakeGitHubToken {
+		t.Errorf("with GITHUB_TOKEN the API request carried %q", got)
+	}
+	if strings.Contains(out+log, fakeGitHubToken) {
+		t.Errorf("the token was printed:\n%s\n%s", out, log)
+	}
+}
+
+func TestPluginInstallKeepsTheTokenOutOfAFailedRequestsError(t *testing.T) {
+	useEmptyPluginHome(t)
+	prefstest.OrgPath(t)
+	fakePluginRelease(t, "v1", "", "")
+	t.Setenv("GITHUB_TOKEN", fakeGitHubToken)
+	out, log, err := runPluginCommand(t, "", 1, "install", "owner/hrn-echo")
+	if err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("error = %v, want the API's 404", err)
+	}
+	if got := pluginAPIAuth.Load(); got != "Bearer "+fakeGitHubToken {
+		t.Errorf("the failed API request carried %q", got)
+	}
+	if strings.Contains(out+log+err.Error(), fakeGitHubToken) {
+		t.Errorf("the token was printed:\n%s\n%s\n%v", out, log, err)
 	}
 }
 

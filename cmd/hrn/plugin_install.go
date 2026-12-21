@@ -119,7 +119,8 @@ func stagePluginRelease(ctx context.Context, root, name, source, requestedTag st
 	if requestedTag != "" {
 		api = pluginReleaseAPIBase + "/repos/" + source + "/releases/tags/" + url.PathEscape(requestedTag)
 	}
-	release := update.ReleaseSource{API: api, Asset: func(tag, goos, goarch string) string {
+	// GITHUB_TOKEN lifts the anonymous API limit; it goes to the API only and is never printed.
+	release := update.ReleaseSource{API: api, Token: os.Getenv("GITHUB_TOKEN"), Asset: func(tag, goos, goarch string) string {
 		if !pluginReleaseTag.MatchString(tag) {
 			return ""
 		}
