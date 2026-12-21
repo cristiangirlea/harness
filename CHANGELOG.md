@@ -12,6 +12,19 @@ All notable changes to this project are documented in this file. The format foll
   (`command_gate_modes`), and a task that cannot be gated is rejected instead of run without it
   ([exec protocol](docs/exec-protocol.md)).
 
+### Changed
+
+- `hrn plugin install` sends `GITHUB_TOKEN`, when it is set, with its request to GitHub's release
+  API, as `hrn update` does, so installs are not held to the anonymous request limit. The token
+  is not sent with the downloads, not printed and not passed to the plugin
+  ([plugins](docs/plugins.md#plugins-in-hrn)).
+
+### Fixed
+
+- On Windows `hrn plugin install` no longer fails with "Access is denied" when another program,
+  such as a scanner, briefly has the new executable open: it waits for up to two seconds before
+  moving the plugin into place.
+
 ## [0.3.0] - 2026-12-19
 
 Changes merged before this file was kept are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0).
