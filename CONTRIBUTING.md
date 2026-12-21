@@ -28,13 +28,17 @@ The pull request template asks for the failure, change, evidence and review ques
 CI tests pull requests and pushes to `main` on standard GitHub-hosted Linux and Windows
 runners. Releases build on `ubuntu-latest`. These runners are free for public repositories;
 both workflows skip their jobs if the repository is private. No self-hosted runner is needed.
+Windows starts processes slowly, so its tests are dealt over three runners: `internal/batch`,
+`scripts` and every other package (`scripts/test-parts.sh` names each one's packages, and its
+test fails when a package is left out). The required `test (windows-latest)` check is a small
+job that passes once every runner of `test` has passed.
 A change that touches only documentation (top-level `*.md` except AGENTS.md, whose script
 index `scripts/verify.sh` checks; `docs/**/*.md` except `docs/plugins.md`, whose examples a test
 compares with its fixtures; `.png`, `.svg`, `.jpg`, `.jpeg`, `.gif` and `.webp` images under `docs/images/`; `server/README.md`;
 `server/deploy/README.md`; the list and its tests are in `scripts/docs-only.sh`)
-builds and tests nothing: CI's `changes` job decides, the required `test` jobs still report with
-their steps skipped, and the other jobs are skipped except `privacy` and `changelog`, which run
-on every change. Any other `.md` file counts as code.
+builds and tests nothing: CI's `changes` job decides, the `test` jobs still report with their
+steps skipped and `test-windows` after them, and the other jobs are skipped except `privacy` and
+`changelog`, which run on every change. Any other `.md` file counts as code.
 A new `Fuzz*` target is added to both `ci.yml` and `.claude/skills/check/SKILL.md`, and every
 action in the workflows is pinned to a full commit hash with its version in a comment;
 `internal/archtest` fails otherwise.
