@@ -30,6 +30,12 @@ All notable changes to this project are documented in this file. The format foll
 - `hrn batch` no longer tries a claude or codex task with `command_gate` four times when its mode is
   not `yolo`: the gate refuses that mode every time, so the task now ends after one attempt instead of
   waiting about 35 seconds first.
+- `hrn batch` refuses a spec with `command_gate` when it loads if claude or codex would have to plan
+  (`plan`) or propose approaches (`retry_k` of 2 or more). The gate always refuses those two steps on
+  these backends, so such a batch used to fail partway. End `retry` with `api`, or plan on `api`
+  ([batches](docs/batches.md)).
+- `hrn batch` no longer passes a task's model and effort to another backend when `retry_k` asks that
+  backend for approaches.
 
 ### Security
 
