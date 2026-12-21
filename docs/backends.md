@@ -53,6 +53,12 @@ backends enabled. A nonempty default without an enabled list is refused.
 The same file accepts `work_map_repos`, `work_map_github` and `work_map_sessions` for the
 [work map](work-map.md); GitHub collection and session collection default to enabled.
 
+While it saves, hrn keeps an empty `.backends-saving-*` marker file beside `backends.json`. On
+Windows `backends.json` is briefly absent while the new file is moved over the old one; a read
+that finds it missing and sees a marker waits up to two seconds for the new file instead of
+treating the preferences as unset. A marker left by a killed process is ignored after 15 seconds
+and removed by the next save.
+
 The configured default wins when installed; otherwise hrn chooses enabled `api`
 when credentials exist, then the first installed enabled backend in preference
 order. When none is installed it names the configured default, or else the first

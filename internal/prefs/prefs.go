@@ -420,10 +420,52 @@ func retryRename(rename func() error) error {
 	}
 }
 
+// Tests swap these to open the moment inside a rename and to skip the waits.
+var (
+	renameFile = os.Rename
+	readFile   = os.ReadFile
+	loadSleep  = time.Sleep
+)
+
+const savingMarker = ".backends-saving-"
+
+// savingMarkers reports whether a save is under way in home, and the markers of saves that died.
+func savingMarkers(home string) (underWay bool, dead []string) {
+	entries, _ := os.ReadDir(home)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), savingMarker) {
+			continue
+		}
+		// A save holds its marker for seconds at most, so an older one was left by a killed process.
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()).Abs() < 15*time.Second {
+			underWay = true
+		} else if err == nil {
+			dead = append(dead, filepath.Join(home, e.Name()))
+		}
+	}
+	return underWay, dead
+}
+
 // Raw preserves file bytes for change detection while retrying Windows sharing conflicts.
 func Raw(home string) ([]byte, error) {
 	var data []byte
-	err := retry(func() (err error) { data, err = os.ReadFile(filepath.Join(home, "backends.json")); return err })
+	read := func() error {
+		return retry(func() (err error) { data, err = readFile(filepath.Join(home, "backends.json")); return err })
+	}
+	err := read()
+	// On Windows the name is absent for a moment inside a save's rename; the save's marker says to look again.
+	for waited := time.Duration(0); errors.Is(err, fs.ErrNotExist); waited += 10 * time.Millisecond {
+		if underWay, _ := savingMarkers(home); !underWay {
+			// A save may have landed between the read and the look for its marker.
+			err = read()
+			break
+		}
+		if waited >= 2*time.Second {
+			break
+		}
+		loadSleep(10 * time.Millisecond)
+		err = read()
+	}
 	return data, err
 }
 
@@ -510,5 +552,16 @@ func saveUser(home string, p Prefs, inheritsEnabled bool) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return retryRename(func() error { return os.Rename(f.Name(), filepath.Join(home, "backends.json")) })
+	// A load that finds the file missing inside the rename waits while this marker is there.
+	marker, err := os.CreateTemp(home, savingMarker+"*")
+	if err != nil {
+		return err
+	}
+	marker.Close()
+	defer os.Remove(marker.Name())
+	_, dead := savingMarkers(home)
+	for _, path := range dead {
+		os.Remove(path)
+	}
+	return retryRename(func() error { return renameFile(f.Name(), filepath.Join(home, "backends.json")) })
 }
