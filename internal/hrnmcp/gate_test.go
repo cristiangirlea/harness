@@ -124,3 +124,21 @@ func TestMCPBatchKeepsCommandGateApartFromItsGateCommands(t *testing.T) {
 		t.Fatalf("the gate ran %q (%v), want the gate command", ran, err)
 	}
 }
+
+func TestMCPRunRefusesTheGateWithClaudeSkillsOn(t *testing.T) {
+	// A file no system can execute, first in PATH, keeps a real claude from starting.
+	dir := t.TempDir()
+	for _, name := range []string{"claude", "claude.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not a program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s := connect(t, t.TempDir())
+	for _, option := range []string{`"skills":true`, `"lean":false`} {
+		r := s.call(t, "run", `{"prompt":"x","backend":"claude","mode":"yolo","command_gate":true,`+option+`}`)
+		if !r.IsError || !strings.Contains(r.Text(), "skills must be off") {
+			t.Errorf("%s: %s, want the gate refused", option, r.Text())
+		}
+	}
+}

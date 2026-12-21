@@ -473,15 +473,18 @@ func (p Plan) Apply(task *agent.Task, runDir string, emit func(agent.Event)) {
 		emit(agent.Event{Time: time.Now(), Kind: agent.EventInfo, Text: n})
 	}
 	if p.carried != nil && (p.Resume != nil || p.ForkSession != "") && !ranLean(*p.carried) && task.IsLean() {
-		var loads string
-		switch p.Backend {
-		case "claude":
-			loads = "its MCP servers and skills"
-		case "codex":
-			loads = "its MCP servers"
+		var advice string
+		switch {
+		case p.Backend == "claude" && task.Gate:
+			// The gate refuses a claude run with skills on.
+			advice = "--lean=false --no-skills to load its MCP servers"
+		case p.Backend == "claude":
+			advice = "--lean=false to load its MCP servers and skills"
+		case p.Backend == "codex":
+			advice = "--lean=false to load its MCP servers"
 		}
-		if loads != "" {
-			emit(agent.Event{Time: time.Now(), Kind: agent.EventInfo, Text: "this follow-up is set to lean; pass --lean=false to load " + loads})
+		if advice != "" {
+			emit(agent.Event{Time: time.Now(), Kind: agent.EventInfo, Text: "this follow-up is set to lean; pass " + advice})
 		}
 	}
 	if warning := p.ContextWarning(); warning != "" {
