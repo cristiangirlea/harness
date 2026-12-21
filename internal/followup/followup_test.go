@@ -91,15 +91,21 @@ func TestApplyReportsLeanChange(t *testing.T) {
 }
 
 func TestApplyLeanNoticeMatchesBackend(t *testing.T) {
-	for _, tc := range []struct{ backend, want string }{
-		{"claude", "this follow-up is set to lean; pass --lean=false to load its MCP servers and skills"},
-		{"codex", "this follow-up is set to lean; pass --lean=false to load its MCP servers"},
-		{"gemini", ""},
+	for _, tc := range []struct {
+		backend string
+		gate    bool
+		want    string
+	}{
+		{"claude", false, "this follow-up is set to lean; pass --lean=false to load its MCP servers and skills"},
+		{"claude", true, "this follow-up is set to lean; pass --lean=false --no-skills to load its MCP servers"},
+		{"codex", false, "this follow-up is set to lean; pass --lean=false to load its MCP servers"},
+		{"codex", true, "this follow-up is set to lean; pass --lean=false to load its MCP servers"},
+		{"gemini", false, ""},
 	} {
-		t.Run(tc.backend, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s gate=%t", tc.backend, tc.gate), func(t *testing.T) {
 			prev := runlog.Record{ID: "previous", Backend: tc.backend, Task: agent.Task{Options: agent.Options{Lean: agent.Bool(false)}}}
 			p := Plan{Backend: tc.backend, ForkSession: "s1", Prev: prev, carried: &prev}
-			var task agent.Task
+			task := agent.Task{Options: agent.Options{Gate: tc.gate}}
 			var notes []string
 			p.Apply(&task, t.TempDir(), func(e agent.Event) {
 				if strings.Contains(e.Text, "--lean=false") {

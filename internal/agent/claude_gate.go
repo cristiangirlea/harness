@@ -37,6 +37,15 @@ var (
 	claudeUnroutedTools = []string{"Monitor", "REPL", "Workflow", "Skill"}
 )
 
+// claudeGateRefuses keeps skills off a gated run: Claude Code runs a skill's embedded commands while
+// it builds the prompt, with no tool call for the hook to see.
+func claudeGateRefuses(t Task) error {
+	if !claudeSkillsOn(t) {
+		return nil
+	}
+	return fmt.Errorf("gate: on the claude backend skills must be off: Claude Code runs the commands embedded in a skill or command file itself, so they never reach %s; leave out --skills, and add --no-skills to --lean=false", tools.GateName)
+}
+
 // claudeGateRoute starts claude with the gate's hook for one run. The hook's allow skips claude's own
 // mode check (a command the gate allows ran in plan mode), so only yolo, which has none, keeps its meaning.
 func claudeGateRoute(ctx context.Context, t Task, gate, policy string) ([]string, func(), error) {

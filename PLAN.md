@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1097, a gated claude run is refused with skills on (PR #1103). This settles what #1015
+  left open: Claude Code 2.1.351 runs the commands embedded in a skill or command file while it builds
+  the prompt, with no tool call, so the gate's hook does not fire and the stream shows nothing. A
+  subagent that preloads a skill reaches it whatever the prompt; a `/name` prompt mostly does not,
+  because hrn puts its commit rules first. Refused rather than routed, since there is no hook for those
+  commands. With `--disable-slash-commands` neither route ran them, so the default is not affected.
 - 2026-12-21: #1085, `hrn plugin install` waits out a brief hold on the staged folder on
   Windows (PR #1101). The install's last step renamed `.staging-*` to the plugin's folder
   once, and Windows refuses a folder rename while any program has a file inside it open, also

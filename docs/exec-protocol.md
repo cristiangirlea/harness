@@ -108,7 +108,7 @@ value sets the limit. When the default is applied, an `info` event announces it.
   gate](permissions.md#the-command-gate) for how, and for what it does not cover). Where the
   backend's `command_gate_modes` lacks the task's mode, and in worker mode, the field is rejected
   as `unsupported` whenever it is present, even as `false`; `null` is `bad_request`. `true` with
-  `skills: true` is `unsupported` too, since a skill's own commands are not known to reach the
+  `skills: true` is `unsupported` too, since a skill's own commands do not reach the
   gate. With `true`, hrn tries the gate before `accepted`: a binary that is missing or does not
   speak `adanext-exec/1` is rejected as `unavailable`. The backend checks again before it starts
   anything, and a failure there, such as a gate without the Claude Code hook, ends the accepted

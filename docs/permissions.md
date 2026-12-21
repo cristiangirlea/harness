@@ -256,6 +256,15 @@ The `|| exit 2` matters: Claude Code runs a command whose hook fails with any ot
 Code's own permission mode: checked live, a file write the gate allowed ran in `plan`, `default`
 and `acceptEdits`. Only `yolo` has no mode check to skip.
 
+`--gate` on claude also needs skills off, which is the default, and is refused before anything
+starts with `--skills`, or with `--lean=false` unless `--no-skills` is given too. Claude Code runs
+the commands embedded in a skill or command file (`` !`...` ``) itself while it builds the prompt:
+that is no tool call, so no hook fires and nothing in the stream shows it. Checked on Windows with
+Claude Code 2.1.351, hrn's flags for a gated run and a scripted model: with skills on, a command the
+policy refuses ran when the prompt started with the skill's `/name`, and when a subagent preloaded the
+skill (`skills:` in its file), while the same command as a Bash call was refused. With
+`--disable-slash-commands`, as hrn passes with skills off, neither ran it.
+
 The allow list leaves out Monitor, which takes a command the hook does not rewrite, and REPL,
 Workflow and Skill, which run code the hook does not see; a run that calls one of them anyway
 is stopped. MCP servers' tools are not routed, and the run's setup line says so. Before claude

@@ -227,7 +227,8 @@ file, cannot use the policy or does not answer protocol `adanext-exec/1` stops t
 runs ungated. It is off by default and in JSON is `command_gate` (a batch spec's `gate` is its
 list of check commands), in run options, batch specs/tasks and MCP run inputs. A run continued
 with `--continue` does not inherit it: pass `--gate` again. On claude and codex it needs `--mode yolo`
-and is refused otherwise; gemini, opencode and agy refuse it, since their commands do
+and is refused otherwise; on claude it is also refused with skills on (`--skills`, or `--lean=false`
+without `--no-skills`), since a skill's embedded commands do not reach the gate; gemini, opencode and agy refuse it, since their commands do
 not reach the gate yet ([the design](terminal-through-the-gate.md)). In a batch it also runs
 the spec's gate commands through the binary, under a policy with no guard rules
 ([batches](batches.md#batches)).
