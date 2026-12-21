@@ -297,6 +297,16 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1077, the best-of-k slot-bound test holds a candidate until a second one arrives
+  (PR #1093). `TestBestOfKRespectsSlotBound` counts the candidates inside its stub backend at
+  once, and the stub held each for a fixed 3 seconds. Slots of one repository are prepared one
+  after another, so candidates arrive one preparation apart; once that takes over 3 seconds
+  they never overlap and the peak is 1. The stub now keeps the first candidate until a second
+  is there, behind a five-minute bound that only ends a run where none comes, and then holds
+  for the same 3 seconds so candidates still pile up to the slot bound. With 80 copies of the
+  test binary at once the old test failed 80 of 80 runs, its candidates 4 to 12 seconds apart,
+  and the new one none; run alone it still reaches the bound of 5. With the release broken on
+  purpose the gate's own two tests fail. Tests only.
 - 2026-12-20: #1074, a whole-package run of the `batch` tests is dealt over up to four test
   processes (PR #1086). The package starts about a hundred git processes per test, so its time
   follows the cost of starting a process: 1 ms on a quiet Windows machine, 0.1 to 1 second on a
