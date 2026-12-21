@@ -128,6 +128,8 @@ non-zero exit and an error object; be safe to re-run; call other scripts, never 
 - `scripts/report-digest.sh`: Summarise a window of hrn runs: pass rate, cost, batch attempts and the largest tool output shape.
 - `scripts/report-digest/main.go`: Summarise a window of hrn runs: pass rate, cost, batch attempts and the largest tool output shape.
 - `scripts/report-digest/main_test.go`: Check the digest summary, caps, unknown costs, empty windows and input errors.
+- `scripts/test-parts.sh`: Name the packages one CI test runner takes, so several Windows runners share the suite.
+- `scripts/test-parts_test.sh`: Check that the Windows test parts cover every package once and match the CI matrix.
 - `scripts/test-summary.sh`: Count test results and return capped failure names as JSON.
 - `scripts/tool-shapes.sh`: Measure recorded tool output, repeated inline scripts and tool definitions without exposing text.
 - `scripts/tool-shapes/defs.go`: Measure the api loop's tool definitions against the recorded context per model call.

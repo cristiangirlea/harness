@@ -12,9 +12,9 @@ permissions:
 jobs:
   changes:
     # Whether this event changes anything but documentation (the allowlist in scripts/docs-only.sh).
-    # Such a change builds and tests nothing: the required test jobs still run and report,
-    # skipping their steps, so the ruleset's checks pass; the other jobs are skipped, except
-    # privacy and changelog, which run on every change. Anything unclear counts as code.
+    # Such a change builds and tests nothing: the test jobs still run and report, skipping their
+    # steps, and test-windows after them, so the ruleset's checks pass; the other jobs are skipped,
+    # except privacy and changelog, which run on every change. Anything unclear counts as code.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     outputs:
@@ -52,12 +52,21 @@ jobs:
   test:
     needs: changes
     # Standard hosted runners are free for public repositories. Refuse private-minute usage.
-    # always(): if the changes job fails, these required checks fail rather than go missing.
+    # always(): if the changes job fails, these jobs fail, and test-windows with them, rather than
+    # the required checks going missing.
     if: ${{ always() && github.event.repository.private == false }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows starts processes slowly, so it deals its packages over three runners
+        # (scripts/test-parts.sh). "once" marks the runner for steps another would only repeat.
+        include:
+          - {os: ubuntu-latest, part: all, once: true}
+          - {os: windows-latest, part: internal/batch}
+          - {os: windows-latest, part: scripts}
+          - {os: windows-latest, part: rest, once: true}
+    # The Linux name is the required check itself; test-windows reports the Windows one.
+    name: test (${{ matrix.part == 'all' && matrix.os || format('{0}, {1}', matrix.os, matrix.part) }})
     runs-on: ${{ matrix.os }}
     # Use Git Bash consistently on Linux and Windows.
     defaults:
@@ -92,18 +101,24 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           go-version-file: go.mod
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.code == 'true' && matrix.once
         run: go vet ./...
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.code == 'true' && matrix.once
         run: go build ./...
-      - if: needs.changes.outputs.code == 'true'
-        run: go test -count=1 -timeout 40m ./...
+      - name: go test
+        if: needs.changes.outputs.code == 'true'
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          # Two commands: a failing test-parts.sh stops the step instead of testing nothing.
+          packages=$(bash scripts/test-parts.sh "$PART")
+          go test -count=1 -timeout 40m $packages
       - name: guard tests against the real gate
         # Not on Windows: its hosted runner is elevated, and the gate refuses to run elevated.
         if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
         run: bash scripts/gate-guard.sh
       - name: the pinned plugin release
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && matrix.once
         run: bash scripts/plugin-pin.sh
       - name: test with the race detector
         if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
@@ -152,9 +167,23 @@ jobs:
         if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
         run: bash .github/release.sh
       - name: gofmt
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && matrix.once
         shell: bash
         run: test -z "$(gofmt -l .)"
+
+  test-windows:
+    # The ruleset requires a check of this name, and the Windows runners have names of their own.
+    # It passes only when every runner of test passed, the Linux one included: needs sees one result.
+    name: test (windows-latest)
+    needs: test
+    if: ${{ always() && github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          echo "test: $RESULT"
+          test "$RESULT" = success
 
   privacy:
     # No personal folders, local work paths or narration of a person in tracked files. It runs
