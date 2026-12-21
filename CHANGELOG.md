@@ -24,6 +24,9 @@ All notable changes to this project are documented in this file. The format foll
 - On Windows `hrn plugin install` no longer fails with "Access is denied" when another program,
   such as a scanner, briefly has the new executable open: it waits for up to two seconds before
   moving the plugin into place.
+- On Windows a save of the backend preferences (`hrn backends set`, the watch page) is less likely
+  to be refused when several saves arrive at once on a busy machine: a save now waits random,
+  growing times between tries, for up to three seconds, instead of retrying in step with the others.
 
 ### Security
 

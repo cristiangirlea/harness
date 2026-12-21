@@ -297,6 +297,15 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1094, the save of the backend preferences spaces out its rename retries (PR #1107).
+  The issue left a choice between asking less of `TestLoadsDuringSavesDoNotFail` and making the save
+  sturdier; the change takes the second. A probe showed the writers refuse each other and a fixed 25
+  ms wait keeps them in step; a wait that only grows was worse (2 of 1,600 saves failed on an idle
+  PC). So the rename waits a random time within a step doubling from 10 ms to 200 ms, 3 seconds in
+  all. The read keeps its fixed half second: the watch page reads the file eight times, and the
+  longer wait there would take about 24 of its 30 seconds on a file that cannot be read. The
+  runner's own failure (37 of 40 saves) was not reproduced. Seen on the way: a read can report the
+  file missing while a save replaces it (#1106).
 - 2026-12-21: #1097, a gated claude run is refused with skills on (PR #1103). This settles what #1015
   left open: Claude Code 2.1.351 runs the commands embedded in a skill or command file while it builds
   the prompt, with no tool call, so the gate's hook does not fire and the stream shows nothing. A
