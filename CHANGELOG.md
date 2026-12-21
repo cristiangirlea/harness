@@ -25,6 +25,14 @@ All notable changes to this project are documented in this file. The format foll
   such as a scanner, briefly has the new executable open: it waits for up to two seconds before
   moving the plugin into place.
 
+### Security
+
+- A claude run with `--gate` is refused when skills are on (`--skills`, or `--lean=false` without
+  `--no-skills`), from `hrn run`, `hrn batch`, `hrn eval` and the MCP tools. Claude Code runs the
+  commands embedded in a skill or command file itself, so they never reached `adanext-exec` and hrn
+  did not notice. Skills are off by default
+  ([permissions](docs/permissions.md#the-command-gate)).
+
 ## [0.3.0] - 2026-12-19
 
 Changes merged before this file was kept are in [the comparison](https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0).
