@@ -345,8 +345,19 @@ func (s *Spec) normalize() error {
 			if err := agent.CheckCompactWindow(plan.Backend, t.Options.Over(s.Options).CompactWindow); err != nil {
 				return fmt.Errorf("task %s: plan: %w", t.ID, err)
 			}
+			if err := checkGatedStep(t.Options.Over(s.Options), "plan", plan.Backend, planMode, "plan on the api backend"); err != nil {
+				return fmt.Errorf("task %s: %w", t.ID, err)
+			}
 		}
 		if err := checkBackends(t.Backend, &t.Retry); err != nil {
+			return fmt.Errorf("task %s: %w", t.ID, err)
+		}
+		// The last attempt's backend proposes; without a name, resolveRoute checks the one it picks.
+		proposer := firstOf(t.Backend, s.Backend)
+		if retry := firstList(t.Retry, s.Retry); len(retry) > 0 {
+			proposer = retry[len(retry)-1]
+		}
+		if err := t.checkGatedRetryK(s, proposer); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)
 		}
 		if err := checkRetrievalRetry(t.Options.Over(s.Options), firstOf(t.Backend, s.Backend), firstList(t.Retry, s.Retry)); err != nil {
@@ -394,6 +405,31 @@ func checkRetryK(k int) error {
 		return fmt.Errorf("retry_k %d: use 2 through 5, or omit to disable", k)
 	}
 	return nil
+}
+
+// checkGatedRetryK judges the proposal step, which only a task that can fail a gate ever reaches.
+func (t Task) checkGatedRetryK(s *Spec, proposer string) error {
+	failsOnProtect := len(firstList(t.Protect, s.Protect)) > 0 && firstOf(t.ProtectMode, s.ProtectMode) == ProtectFail
+	if max(t.RetryK, s.RetryK) < 2 || len(firstList(t.Gate, s.Gate)) == 0 && t.Expect == "" && !failsOnProtect {
+		return nil
+	}
+	return checkGatedStep(t.Options.Over(s.Options), "retry_k", proposer, proposalMode, `end "retry" with "api"`)
+}
+
+// checkGatedStep refuses a step that forces a mode its backend cannot run with the command gate on.
+func checkGatedStep(opts agent.Options, step, backend string, mode agent.Mode, wayOut string) error {
+	if !opts.Gate || backend == "" {
+		return nil
+	}
+	b, err := agent.Get(backend)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(agent.BackendCapabilities(b).CommandGateModes, mode) {
+		return nil
+	}
+	return fmt.Errorf("%s: the %s backend cannot run this step with command_gate: the step runs in %s mode, which %s does not take with the gate on; %s, or leave %s or command_gate out",
+		step, backend, mode, backend, wayOut, step)
 }
 
 func compileExpect(expr string) (*regexp.Regexp, error) {

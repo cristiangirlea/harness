@@ -36,6 +36,12 @@ type PlanResult struct {
 	Error     string       `json:"error,omitempty"`
 }
 
+// The modes these steps force, whatever the spec's mode is.
+const (
+	planMode     = agent.ModeAuto
+	proposalMode = agent.ModeReadOnly
+)
+
 const plannerInstructions = "\n\nYou are the planner. Another model will implement this change. Do not implement it.\n" +
 	"Write .hrn/plan.md relative to the repository root with these sections:\n" +
 	"1. Requirements, including edge cases.\n" +
@@ -234,7 +240,7 @@ func (s *taskRun) planStage(task agent.Task, p *PlanSpec) (err error) {
 		}
 	}()
 	task.ChildEnv, task.Knowledge = env, remote.SearcherFromEnv
-	task.Mode, task.Model, task.Effort = agent.ModeAuto, p.Model, p.Effort
+	task.Mode, task.Model, task.Effort = planMode, p.Model, p.Effort
 	task.Purpose, task.NoCommit = "plan", true
 	task.Prompt = s.t.Prompt + plannerInstructions
 	if p.Prompt != "" {
