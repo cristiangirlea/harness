@@ -152,7 +152,7 @@ func TestCallKillsAPluginThatIgnoresCancellation(t *testing.T) {
 }
 
 func TestStartAppliesTheEnvironmentPolicyAndGuard(t *testing.T) {
-	filtered := []string{"HRN_OPERATOR_TOKEN", "HRN_DATABASE_URL", "ANTHROPIC_API_KEY", "GIT_DIR", "HRN_WATCH_ADDR", "HRN_TLS_KEY_FILE", "hrn_MIXED_CASE"}
+	filtered := []string{"HRN_OPERATOR_TOKEN", "HRN_DATABASE_URL", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GIT_DIR", "HRN_WATCH_ADDR", "HRN_TLS_KEY_FILE", "hrn_MIXED_CASE"}
 	for _, name := range filtered {
 		t.Setenv(name, "x")
 	}

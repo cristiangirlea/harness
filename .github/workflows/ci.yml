@@ -119,6 +119,9 @@ jobs:
         run: bash scripts/gate-guard.sh
       - name: the pinned plugin release
         if: needs.changes.outputs.code == 'true' && matrix.once
+        # Hosted runners share addresses, and the anonymous API limit is counted per address.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/plugin-pin.sh
       - name: test with the race detector
         if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
