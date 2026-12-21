@@ -454,8 +454,8 @@ func TestGatedClaudeIsRefusedOutsideYolo(t *testing.T) {
 	installFakeGate(t)
 	for _, mode := range []Mode{ModeReadOnly, ModeAsk, ModeAuto, ""} {
 		res, _, rec := runGatedClaude(t, "routed", Options{Mode: mode, Gate: true})
-		if res.Status != StatusError || !strings.Contains(res.Error, "--mode yolo") {
-			t.Errorf("mode %q: result = %s %q, want refused", mode, res.Status, res.Error)
+		if res.Status != StatusError || !strings.Contains(res.Error, "--mode yolo") || !res.StartRefusal {
+			t.Errorf("mode %q: result = %s %q, start refusal %v; want refused", mode, res.Status, res.Error, res.StartRefusal)
 		}
 		if rec != nil {
 			t.Errorf("mode %q: the CLI started", mode)

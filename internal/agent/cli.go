@@ -82,9 +82,9 @@ type CLIBackend struct {
 	limits bool
 	// gateRoute routes this CLI's commands through the gate; nil refuses --gate.
 	gateRoute func(ctx context.Context, t Task, gate, policy string) (args []string, done func(), err error)
-	// gateRefuses says why a run cannot be routed, before anything starts; nil refuses nothing.
+	// gateRefuses says why a run cannot be routed, its mode first; every try would repeat it, so a batch does not.
 	gateRefuses func(Task) error
-	// gateModes are the modes gateRoute takes; it refuses the others.
+	// gateModes are the modes gateRefuses lets through.
 	gateModes []Mode
 	// newGateParse reads the stream of a gated run.
 	newGateParse func(gate, policy string) func(line []byte, emit func(Event), res *Result) bool
@@ -244,7 +244,7 @@ func (c *CLIBackend) run(ctx context.Context, task Task, emit func(Event)) Resul
 	if task.Gate && c.gateRoute == nil {
 		return refuse(fmt.Errorf("gate: the %s backend's commands do not run through %s yet; use the api, claude or codex backend, or run without --gate", c.name, tools.GateName))
 	}
-	if task.Gate && c.gateRefuses != nil {
+	if task.Gate {
 		if err := c.gateRefuses(task); err != nil {
 			return refuse(err)
 		}

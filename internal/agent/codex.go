@@ -60,6 +60,7 @@ func NewCodexBackend() *CLIBackend {
 			return warnings
 		},
 		gateRoute:    codexGateRoute,
+		gateRefuses:  codexGateRefuses,
 		gateModes:    []Mode{ModeYolo},
 		newGateParse: newCodexGateParse,
 		gateArgsAt:   codexGateArgsAt,

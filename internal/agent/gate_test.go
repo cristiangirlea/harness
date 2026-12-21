@@ -135,17 +135,7 @@ func installFakeGate(t *testing.T) string {
 	return dir
 }
 
-func TestABackendListsExactlyTheModesItsGateRouteTakes(t *testing.T) {
-	gate := installFakeGate(t)
-	path, err := tools.FindGate(t.Context(), os.Environ(), "")
-	if err != nil {
-		t.Fatalf("fake gate in %s: %v", gate, err)
-	}
-	policy, done, err := tools.WriteGatePolicy(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer done()
+func TestABackendListsExactlyTheModesItsGateTakes(t *testing.T) {
 	routed := 0
 	for _, name := range Names() {
 		b, _ := Get(name)
@@ -162,12 +152,9 @@ func TestABackendListsExactlyTheModesItsGateRouteTakes(t *testing.T) {
 		}
 		routed++
 		for _, mode := range []Mode{ModeReadOnly, ModeAsk, ModeAuto, ModeYolo} {
-			_, remove, err := cli.gateRoute(t.Context(), Task{Dir: t.TempDir(), Options: Options{Mode: mode}}, path, policy)
-			if remove != nil {
-				remove()
-			}
+			err := cli.gateRefuses(Task{Options: Options{Mode: mode, Gate: true}})
 			if (err == nil) != slices.Contains(listed, mode) {
-				t.Errorf("%s in %s: route error %v, but the listed modes are %v", name, mode, err, listed)
+				t.Errorf("%s in %s: refusal %v, but the listed modes are %v", name, mode, err, listed)
 			}
 		}
 	}

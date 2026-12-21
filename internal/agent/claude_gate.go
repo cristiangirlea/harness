@@ -37,21 +37,20 @@ var (
 	claudeUnroutedTools = []string{"Monitor", "REPL", "Workflow", "Skill"}
 )
 
-// claudeGateRefuses keeps skills off a gated run: Claude Code runs a skill's embedded commands while
-// it builds the prompt, with no tool call for the hook to see.
+// claudeGateRefuses takes only yolo, since the hook's allow skips claude's own mode check (a command the
+// gate allows ran in plan mode), and no skills, whose embedded commands run without a tool call for the hook.
 func claudeGateRefuses(t Task) error {
+	if t.Mode != ModeYolo {
+		return fmt.Errorf("gate: on the claude backend it needs --mode yolo: the hook's allow skips Claude Code's own permission mode, so plan, default and acceptEdits would run what they should not (mode %q)", t.Mode)
+	}
 	if !claudeSkillsOn(t) {
 		return nil
 	}
 	return fmt.Errorf("gate: on the claude backend skills must be off: Claude Code runs the commands embedded in a skill or command file itself, so they never reach %s; leave out --skills, and add --no-skills to --lean=false", tools.GateName)
 }
 
-// claudeGateRoute starts claude with the gate's hook for one run. The hook's allow skips claude's own
-// mode check (a command the gate allows ran in plan mode), so only yolo, which has none, keeps its meaning.
+// claudeGateRoute starts claude with the gate's hook for one run.
 func claudeGateRoute(ctx context.Context, t Task, gate, policy string) ([]string, func(), error) {
-	if t.Mode != ModeYolo {
-		return nil, nil, fmt.Errorf("gate: on the claude backend it needs --mode yolo: the hook's allow skips Claude Code's own permission mode, so plan, default and acceptEdits would run what they should not (mode %q)", t.Mode)
-	}
 	var shape []string
 	if t.ShapeTools {
 		shape = tools.GateShapeArgs(t.RunDir)
