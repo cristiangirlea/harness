@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -179,6 +180,60 @@ func TestPluginInstallKeepsTheTokenOutOfAFailedRequestsError(t *testing.T) {
 	if strings.Contains(out+log+err.Error(), fakeGitHubToken) {
 		t.Errorf("the token was printed:\n%s\n%s\n%v", out, log, err)
 	}
+}
+
+func TestPluginInstallDoesNotRetryARenameThatFailsForAnotherReason(t *testing.T) {
+	home := useEmptyPluginHome(t)
+	prefstest.OrgPath(t)
+	fakePluginRelease(t, "v1", "/repos/owner/hrn-echo/releases/latest", "")
+	realRename, realSleep := stageRename, stageRenameSleep
+	t.Cleanup(func() { stageRename, stageRenameSleep = realRename, realSleep })
+	renames := 0
+	stageRename = func(string, string) error { renames++; return errors.New("the disk is full") }
+	stageRenameSleep = func(time.Duration) { t.Error("waited before giving up") }
+	_, _, err := runPluginCommand(t, "", 1, "install", "owner/hrn-echo")
+	if err == nil || !strings.Contains(err.Error(), "the disk is full") || renames != 1 {
+		t.Fatalf("error = %v after %d renames, want the rename's own error after one", err, renames)
+	}
+	if got := installedPluginEntries(t, home); len(got) != 0 {
+		t.Fatalf("plugins after the failed install = %v, want none", got)
+	}
+}
+
+func TestPluginInstallRetriesARefusedRenameOnWindowsOnly(t *testing.T) {
+	useEmptyPluginHome(t)
+	prefstest.OrgPath(t)
+	fakePluginRelease(t, "v1", "/repos/owner/hrn-echo/releases/latest", "")
+	realRename, realSleep := stageRename, stageRenameSleep
+	t.Cleanup(func() { stageRename, stageRenameSleep = realRename, realSleep })
+	renames, waits := 0, 0
+	stageRename = func(from, to string) error {
+		renames++
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: os.ErrPermission}
+	}
+	stageRenameSleep = func(time.Duration) { waits++ }
+	if _, _, err := runPluginCommand(t, "", 1, "install", "owner/hrn-echo"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("error = %v, want the refused rename", err)
+	}
+	if retried := waits > 0 && renames == waits+1; retried != (runtime.GOOS == "windows") || (!retried && renames != 1) {
+		t.Fatalf("%d renames and %d waits on %s, want retries on Windows and one rename elsewhere", renames, waits, runtime.GOOS)
+	}
+}
+
+// installedPluginEntries lists the plugins folder without the install locks, which are kept.
+func installedPluginEntries(t *testing.T, home string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(home, "plugins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".lock") {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 func TestPluginInstallUsesTheConfiguredSourceAndReplacesAnExistingCopyAtATag(t *testing.T) {

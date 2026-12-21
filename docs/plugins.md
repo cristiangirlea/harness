@@ -303,7 +303,9 @@ Publish `hrn-<name>_<version>_<os>_<arch>` with an `.exe` suffix on Windows, plu
 with a leading `v` removed. hrn verifies the checksum, stages the executable under
 `$HRN_HOME/plugins/`, and starts it for a handshake that must report the requested name.
 A failed download, checksum or handshake cleans up staging and leaves any previous
-installation in place.
+installation in place. On Windows the staged folder cannot be moved into place while another
+program, such as a scanner, has the new executable open; hrn waits for up to two seconds, then
+fails with the error and cleans up.
 
 A successful install can replace an existing copy. It writes `install.json` beside the
 executable with the source repository, release tag, asset name, SHA-256 digest and UTC
