@@ -182,7 +182,8 @@ on that repository instead of the task's.
 
 #### The command gate
 
-With `--gate` (`command_gate`), the api backend's `run_command` runs each command through
+With `--gate` (`command_gate`, also on an [exec task](exec-protocol.md#start-caller-exactly-one-the-first-line)),
+the api backend's `run_command` runs each command through
 [adanext-exec](https://github.com/cristiangirlea/adanext-exec) instead of starting the shell
 itself: `adanext-exec run --shell <bash|powershell|sh> --agent hrn --timeout <t> --run-id <run>
 --policy <file> -- <command>`, with the same working directory and the same guarded environment.

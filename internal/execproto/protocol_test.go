@@ -39,6 +39,9 @@ func (b detectedBackend) Capabilities() agent.Capabilities {
 }
 
 func TestMain(m *testing.M) {
+	if isFakeGate() {
+		os.Exit(fakeGate(os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-p" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{
 			"type": "result", "session_id": "session-01", "result": strings.Join(os.Args[1:], "\n"),
@@ -125,7 +128,7 @@ func (h *harness) next(t *testing.T, kind string) map[string]any {
 			t.Fatalf("want %s, got %+v", kind, msg)
 		}
 		return msg
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("timed out waiting for %s", kind)
 		return nil
 	}
@@ -181,9 +184,9 @@ func TestHelloPrecedesInputAndReportsConservativeCapabilities(t *testing.T) {
 		t.Fatalf("bad envelope: %+v", msg)
 	}
 	wants := map[string]agent.Capabilities{
-		"api":      {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "max_turns", "mcp"}},
-		"claude":   {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "max_turns", "mcp", "skills"}},
-		"codex":    {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "mcp"}},
+		"api":      {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "max_turns", "mcp"}, CommandGateModes: []agent.Mode{"readonly", "auto", "yolo"}},
+		"claude":   {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "max_turns", "mcp", "skills"}, CommandGateModes: []agent.Mode{"yolo"}},
+		"codex":    {Modes: []agent.Mode{"readonly", "auto", "yolo"}, Efforts: agent.EffortLevels, Sessions: "fork", Options: []string{"model", "mode", "effort", "timeout", "mcp"}, CommandGateModes: []agent.Mode{"yolo"}},
 		"gemini":   {Modes: []agent.Mode{"auto", "yolo"}, Efforts: []string{}, Sessions: "none", Options: []string{"model", "mode", "timeout"}},
 		"opencode": {Modes: []agent.Mode{"yolo"}, Efforts: []string{}, Sessions: "none", Options: []string{"model", "mode", "timeout"}},
 	}

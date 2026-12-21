@@ -82,6 +82,8 @@ type CLIBackend struct {
 	limits bool
 	// gateRoute routes this CLI's commands through the gate; nil refuses --gate.
 	gateRoute func(ctx context.Context, t Task, gate, policy string) (args []string, done func(), err error)
+	// gateModes are the modes gateRoute takes; it refuses the others.
+	gateModes []Mode
 	// newGateParse reads the stream of a gated run.
 	newGateParse func(gate, policy string) func(line []byte, emit func(Event), res *Result) bool
 	// gateArgsAt places the route's options; nil appends them.
@@ -129,6 +131,7 @@ func (c *CLIBackend) Capabilities() Capabilities {
 			caps.Sessions = "resume"
 		}
 	}
+	caps.CommandGateModes = append(caps.CommandGateModes, c.gateModes...)
 	return caps
 }
 

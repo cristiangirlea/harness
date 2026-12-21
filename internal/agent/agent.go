@@ -69,6 +69,8 @@ type Capabilities struct {
 	Sessions  string   `json:"sessions"`
 	Options   []string `json:"options"`
 	Approvals bool     `json:"approvals"`
+	// CommandGateModes are the modes that honour Options.Gate; a mode left out is one that cannot.
+	CommandGateModes []Mode `json:"command_gate_modes,omitempty"`
 }
 
 func BackendCapabilities(b Backend) Capabilities {
@@ -96,6 +98,8 @@ func (b *APIBackend) Capabilities() Capabilities {
 		Modes:   []Mode{ModeReadOnly, ModeAuto, ModeYolo},
 		Efforts: append([]string{}, EffortLevels...), Sessions: "fork",
 		Options: []string{"model", "mode", "effort", "timeout", "max_turns", "mcp"},
+
+		CommandGateModes: []Mode{ModeReadOnly, ModeAuto, ModeYolo},
 	}
 }
 
