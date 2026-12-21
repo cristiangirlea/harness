@@ -299,9 +299,9 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
 ## Decisions log
 - 2026-12-21: #1111, a gated batch whose plan or best-of-k step the gate would always refuse is
   refused when the spec loads (PR #1114). The plan stage forces `auto` and the proposal step
-  `readonly`, and a gated claude or codex runs only in `yolo`. The owner chose an early refusal over
-  leaving it. The last name in `retry` makes the proposals, so that is the one checked, after disabled
-  backends are dropped; a routed task is checked once it has a backend. A proposal on another backend
+  `readonly`, and a gated claude or codex runs only in `yolo`, so such a batch failed partway. The
+  last name in `retry` makes the proposals, so that is the one checked, after disabled backends are
+  dropped; a routed task is checked once it has a backend. A proposal on another backend
   no longer gets the task's model and effort, or ending `retry` with `api` would not have worked.
 - 2026-12-21: #1104, a gated claude or codex batch task in another mode than `yolo` ends after one
   attempt (PR #1109). The mode check moved from the gate routes into `gateRefuses`, beside the skills
