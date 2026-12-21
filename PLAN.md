@@ -338,6 +338,28 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   `skills: true` is refused, because whether commands embedded in a skill reach the gate's hook is
   not known. claude and codex still detect a command that skipped the gate rather than prevent it,
   and `$HRN_HOME/mcp.json` still loads on a gated task; the protocol document says both.
+- 2026-12-21: #1091, Windows CI deals its packages over three runners (PR #1092). One runner ran
+  every package in about 24 minutes against 2 on Linux, and `go test` reports only when every
+  package has ended, so a failure after 5 seconds still cost 25 minutes. The `test` matrix now
+  has Linux with every package and Windows with `internal/batch`, `scripts` and `rest`;
+  `scripts/test-parts.sh` names each part's packages, and `rest` is whatever has no runner of
+  its own, so a new package lands there unnamed. The ruleset requires a check named
+  `test (windows-latest)`: a job `test-windows` carries that name and passes only when every
+  runner of `test` passed, the Linux one too, since `needs` gives one result for a matrix.
+  `scripts/test-parts_test.sh` fails when the parts do not cover `go list ./...` exactly once
+  or the workflow drifts from them. Both required checks reported after about 14 minutes, not
+  23; the three Windows logs named the same 52 packages as the Linux log, none twice; with one
+  part broken on Windows only, the required check failed. CI and scripts only.
+- 2026-12-21: #1080, three `batch` limit tests no longer race the real clock (PR #1090). They
+  set a usage limit that reset 1 or 50 seconds after the test began and needed the batch to
+  reach its limit check inside that time; the batch starts git first, and on a loaded machine
+  the limit had expired, so the code rightly saw none. The resets are now 40 minutes and an
+  hour off. The two retrieval tests compared the length of the wait, which shrinks with every
+  second the batch took to ask; they now compare the moment the wait would end with the reset
+  plus `followup.WaitMargin`, which does not move. With 48 copies of the test binary at once
+  the old tests failed 21 of 432 runs, and with 128 copies 512 of 1,024 subtests; the new ones
+  none. With the code broken on purpose four ways (a limited attempt started, no wait, a short
+  wait, no margin) they still fail. Tests only.
 - 2026-12-21: #1077, the best-of-k slot-bound test holds a candidate until a second one arrives
   (PR #1093). `TestBestOfKRespectsSlotBound` counts the candidates inside its stub backend at
   once, and the stub held each for a fixed 3 seconds. Slots of one repository are prepared one
