@@ -28,12 +28,17 @@ var codexKnownItems = []string{"agent_message", "reasoning", "mcp_tool_call", "f
 
 var plainEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// codexGateRoute turns codex's shell tools off and gives it hrn's gate-backed run_command. Only in
-// yolo, which has no sandbox to lose: the tool's server runs outside codex's sandbox.
-func codexGateRoute(_ context.Context, t Task, gate, policy string) ([]string, func(), error) {
+// codexGateRefuses takes only yolo, which has no sandbox to lose.
+func codexGateRefuses(t Task) error {
 	if t.Mode != ModeYolo {
-		return nil, nil, fmt.Errorf("gate: on the codex backend it needs --mode yolo: the gate's tool runs outside codex's sandbox, which the other modes rely on (mode %q)", t.Mode)
+		return fmt.Errorf("gate: on the codex backend it needs --mode yolo: the gate's tool runs outside codex's sandbox, which the other modes rely on (mode %q)", t.Mode)
 	}
+	return nil
+}
+
+// codexGateRoute turns codex's shell tools off and gives it hrn's gate-backed run_command, whose
+// server runs outside codex's sandbox.
+func codexGateRoute(_ context.Context, t Task, gate, policy string) ([]string, func(), error) {
 	// A configured server of the same name would be merged with this one, not replaced.
 	servers, remotes, _, err := codexMCPConfigs(t)
 	if err != nil {

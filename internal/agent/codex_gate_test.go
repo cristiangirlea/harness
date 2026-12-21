@@ -284,8 +284,8 @@ func TestGatedCodexNeedsYolo(t *testing.T) {
 	installFakeGate(t)
 	for _, mode := range []Mode{ModeReadOnly, ModeAsk, ModeAuto} {
 		res, _, args := runGatedCodex(t, "routed", Task{Options: Options{Mode: mode, Gate: true}})
-		if res.Status != StatusError || !strings.Contains(res.Error, "--mode yolo") || args != nil {
-			t.Errorf("%s: result = %s %q, started with %v", mode, res.Status, res.Error, args)
+		if res.Status != StatusError || !strings.Contains(res.Error, "--mode yolo") || !res.StartRefusal || args != nil {
+			t.Errorf("%s: result = %s %q, start refusal %v, started with %v", mode, res.Status, res.Error, res.StartRefusal, args)
 		}
 	}
 }
