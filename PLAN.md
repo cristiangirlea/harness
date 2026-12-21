@@ -297,6 +297,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-21: #1104, a gated claude or codex batch task in another mode than `yolo` ends after one
+  attempt (PR #1109). The mode check moved from the gate routes into `gateRefuses`, beside the skills
+  check of #1097, and counts as a start refusal. Before, a batch in its default `auto` mode made four
+  attempts over 38 seconds. A missing or older gate is still a plain error, which a batch retries.
 - 2026-12-21: #1094, the save of the backend preferences spaces out its rename retries (PR #1107).
   The issue left a choice between asking less of `TestLoadsDuringSavesDoNotFail` and making the save
   sturdier; the change takes the second. A probe showed the writers refuse each other and a fixed 25
