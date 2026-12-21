@@ -199,7 +199,9 @@ Set `plan` on the batch spec to run a planner before each task's first implement
 attempt. A task's `plan` replaces the spec's entire object. Use `"plan": {"off": true}`
 on a task to skip planning. An enabled plan requires a backend. It can also set
 `model`, `effort`, and `prompt`, which adds guidance after the planner instructions.
-A task with an enabled plan cannot use `retry_k` of 2 or more.
+A task with an enabled plan cannot use `retry_k` of 2 or more. With `command_gate`, only the
+api backend can plan: the planner runs in `auto`, which the CLI backends do not take with the
+gate on, so a spec that names one of them is refused when it loads.
 
 ```json
 {
@@ -232,7 +234,7 @@ stage and its run ID.
 
 Set `"retry_k": 3` on the spec or a task to try different brief additions after a
 failed task. Values from 2 to 5 are accepted; a task value overrides the spec.
-After the ordinary attempts fail, the task backend proposes additions, and each
+After the ordinary attempts fail, the last attempt's backend proposes additions, and each
 candidate runs from the same base with the same gates and per-attempt budgets.
 Candidates run concurrently and wait for available slots in slot mode. Passing
 gates choose the winner: among passing candidates the fewest total input and
@@ -242,6 +244,12 @@ If none passes the task stays failed; losing candidate branches and worktrees
 are removed. Anything that cannot be removed stays claimed in the record (see
 [run records](run-records.md)), so `hrn batch rm` and `hrn gc` can finish the
 job. Evals refuse `retry_k`.
+
+With `command_gate`, only the api backend can propose additions, since that step runs in
+`readonly`. So a spec is refused when it loads if a task that can fail a gate (`gate`,
+`expect`, or `protect` with `"protect_mode": "fail"`) ends its `retry` with a CLI backend, or
+has no `retry` and runs on one. A task that names no backend is checked once hrn has picked
+one, and ends with the same error before its first attempt.
 
 A failed attempt is retried on each backend named in `retry`, in order. The same name
 may repeat, and `"retry": ["claude"]` after `"backend": "claude"` is the common case: a
