@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,10 @@ import (
 type MCPRestarter struct {
 	Stop    func(ctx context.Context, addr, tokenFile string) error
 	Answers func(ctx context.Context, addr string) bool
-	Wait    time.Duration // for a supervisor to start the server again, then for ours to answer
+	Idle    time.Duration // how long to wait for running calls to end; 0 gives up at once
+	Every   time.Duration // between two questions to a busy server
+	Wait    time.Duration // for a supervisor to start the server again
+	Up      time.Duration // for a server started here to answer
 }
 
 func (r *MCPRestarter) defaults() {
@@ -32,9 +36,29 @@ func (r *MCPRestarter) defaults() {
 	if r.Answers == nil {
 		r.Answers = answers
 	}
-	if r.Wait == 0 {
-		r.Wait = 30 * time.Second
+	if r.Every == 0 {
+		r.Every = 2 * time.Second
 	}
+	if r.Wait == 0 {
+		// Supervisors that take the exit for a crash commonly back off for up to a minute.
+		r.Wait = 90 * time.Second
+	}
+	if r.Up == 0 {
+		r.Up = 30 * time.Second
+	}
+}
+
+// BusyError is a server's refusal to stop while calls run; Running is 0 when it did not say how many.
+type BusyError struct{ Running int }
+
+func (e *BusyError) Error() string {
+	switch {
+	case e.Running > 1:
+		return fmt.Sprintf("%d calls are running", e.Running)
+	case e.Running == 1:
+		return "1 call is running"
+	}
+	return "a call is running"
 }
 
 // StopMCP asks the hrn mcp server on a loopback address to stop, which it refuses while a call runs.
@@ -72,13 +96,7 @@ func StopMCP(ctx context.Context, addr, tokenFile string) error {
 			Running int `json:"running"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&busy)
-		if busy.Running > 1 {
-			return fmt.Errorf("%d calls are running", busy.Running)
-		}
-		if busy.Running == 1 {
-			return errors.New("1 call is running")
-		}
-		return errors.New("a call is running")
+		return &BusyError{Running: busy.Running}
 	case http.StatusNotFound:
 		return errors.New("it is too old to say whether it is idle; restart it by hand this once")
 	}
@@ -154,6 +172,7 @@ func (s sharedServer) fixed() string {
 func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process, hrn []string, done, current map[string]bool) (failed int) {
 	var listed []Process
 	offer := false
+	deadline := time.Now().Add(o.MCP.Idle)
 	for _, p := range procs {
 		target, aside := mcpTarget(p.Exe, hrn)
 		if current[target] && !aside && !startedBefore(p, target) {
@@ -186,12 +205,18 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 			fmt.Fprintf(out, "would restart mcp server (pid %d) on %s if no call is running\n", p.PID, s.addr)
 			continue
 		}
-		if err := o.MCP.Stop(ctx, s.addr, s.tokenFile); err != nil {
+		if err := o.stopWhenIdle(ctx, out, p, s, deadline); err != nil {
 			left(err.Error())
 			continue
 		}
-		fmt.Fprintf(out, "mcp server (pid %d) stopped; waiting up to %s for its supervisor to start it again\n", p.PID, o.MCP.Wait)
-		how, err := o.startMCP(ctx, p, s.addr, target, hrn)
+		var wait time.Duration
+		if now, err := o.Lister.Processes(); err != nil || parentRuns(p, now) {
+			wait = o.MCP.Wait
+			fmt.Fprintf(out, "mcp server (pid %d) stopped; waiting up to %s for its supervisor to start it again\n", p.PID, wait)
+		} else {
+			fmt.Fprintf(out, "mcp server (pid %d) stopped; what started it is gone, so it is started here\n", p.PID)
+		}
+		how, err := o.startMCP(ctx, p, s.addr, target, hrn, wait)
 		if err != nil {
 			fmt.Fprintf(out, "failed to restart mcp server: %v; start it by hand: hrn %s\n", err, strings.Join(p.Args, " "))
 			failed++
@@ -216,14 +241,56 @@ func startedBefore(p Process, target string) bool {
 	return p.Start.IsZero() || err != nil || p.Start.Before(info.ModTime())
 }
 
-// startMCP leaves the start to a supervisor if there is one: two servers would fight over the port.
-func (o *Options) startMCP(ctx context.Context, p Process, addr, target string, hrn []string) (how string, err error) {
+// stopWhenIdle asks again until the running calls have ended; the server decides, so none is cut off.
+func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s sharedServer, deadline time.Time) error {
+	for asked := 0; ; asked++ {
+		err := o.MCP.Stop(ctx, s.addr, s.tokenFile)
+		if ctx.Err() != nil && err != nil {
+			return errors.New("no longer waiting for running calls")
+		}
+		var busy *BusyError
+		if !errors.As(err, &busy) {
+			if err != nil && o.gone(p) {
+				return nil
+			}
+			return err
+		}
+		if o.MCP.Idle == 0 {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
+		}
+		if asked == 0 {
+			fmt.Fprintf(out, "mcp server (pid %d) is busy: %v; waiting up to %s, Ctrl+C leaves it on the old build\n", p.PID, err, o.MCP.Idle)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(o.MCP.Every):
+		}
+	}
+}
+
+func (o *Options) gone(p Process) bool {
+	procs, err := o.Lister.Processes()
+	return err == nil && !slices.ContainsFunc(procs, func(q Process) bool { return q.PID == p.PID })
+}
+
+// parentRuns says that what started p is still there; a younger process only took over its id.
+func parentRuns(p Process, procs []Process) bool {
+	return slices.ContainsFunc(procs, func(q Process) bool {
+		return q.PID == p.PPID && (q.Start.IsZero() || p.Start.IsZero() || !q.Start.After(p.Start))
+	})
+}
+
+// startMCP leaves the start to a supervisor for wait: two servers would fight over the port.
+func (o *Options) startMCP(ctx context.Context, p Process, addr, target string, hrn []string, wait time.Duration) (how string, err error) {
 	gone, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := waitGone(gone, o.Lister, p.PID); err != nil {
 		return "", err
 	}
-	if o.awaitMCP(ctx, addr) {
+	if o.awaitMCP(ctx, addr, wait) {
 		procs, _ := o.Lister.Processes()
 		for _, q := range MCPServersOf(procs, hrn) {
 			if s, _ := sharedServerOf(q); s.addr == addr {
@@ -243,18 +310,20 @@ func (o *Options) startMCP(ctx context.Context, p Process, addr, target string, 
 	if err != nil {
 		return "", err
 	}
-	if !o.awaitMCP(ctx, addr) {
+	if !o.awaitMCP(ctx, addr, o.MCP.Up) {
 		return "", fmt.Errorf("started pid %d, but nothing answers on %s (log %s)", pid, addr, log)
 	}
 	return fmt.Sprintf("pid %d, log %s", pid, log), nil
 }
 
-func (o *Options) awaitMCP(ctx context.Context, addr string) bool {
-	ctx, cancel := context.WithTimeout(ctx, o.MCP.Wait)
-	defer cancel()
+func (o *Options) awaitMCP(ctx context.Context, addr string, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
 	for {
 		if o.MCP.Answers(ctx, addr) {
 			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
 		}
 		select {
 		case <-ctx.Done():

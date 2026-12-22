@@ -32,7 +32,7 @@ For the shapes and compatibility rules of `--json` output, see [Versioned JSON o
 | `hrn retrieval samples --manifest FILE --eval ID[:OFFSET] [--eval ...]` | Read a validated manifest, saved eval results, their original and rerun batch records, and enabled attempts' local `retrieval.json` files, then print indented comparison samples; OFFSET defaults to zero. Refuse unknown, duplicate, missing or out-of-range cells, unfinished task statuses, missing attempts, empty attempt run IDs, missing or inconsistent batch tasks, and unreadable retrieval records. |
 | `hrn retrieval corpus-digest FILE` | Read JSON corpus entries from an import request or knowledge inspect response and print the SHA-256 of compact, unescaped UTF-8 JSON rows `[key, source, content_sha256]`, sorted by those three fields, without a newline in the hashed bytes. Refuse a file with no entries or invalid UTF-8 in entry fields. |
 | `hrn version` | Print the hrn version, the Go version, and the commit it was built from (a `go install` build shows its module version instead; Go does not stamp builds made inside a `git worktree`). At a terminal it also names [a newer release](#a-newer-release). |
-| `hrn update [--main \| --ref REF \| --file PATH] [--restart-mcp] [--dry-run] [--rollback]` | Replace every hrn copy on this computer with the newest release, a build of a ref or a file, each under a backup, and restart a running `hrn watch`; `--restart-mcp` also restarts a shared MCP server that runs no call; `--rollback` puts the backups back (see [hrn update](#hrn-update)). |
+| `hrn update [--main \| --ref REF \| --file PATH] [--restart-mcp [--mcp-wait DURATION]] [--dry-run] [--rollback]` | Replace every hrn copy on this computer with the newest release, a build of a ref or a file, each under a backup, and restart a running `hrn watch`; `--restart-mcp` also restarts a shared MCP server once it runs no call; `--rollback` puts the backups back (see [hrn update](#hrn-update)). |
 | `hrn runs [-n N] [--json [--repo OWNER/NAME]]` | List recent runs. `--json` prints `{version: 1, runs: [...]}`, newest first, each with `id`, `backend`, `status` (`running` while a run has no result), `started`, `duration_ms` (0 while running), `repo` and `branch`, never a prompt or an answer. `--repo` keeps the runs whose recorded repository is `github.com/OWNER/NAME` (any case), opens only run folders from the last 14 days, and counts only those runs toward `-n`. |
 | `hrn runs prune --older-than 30d [--keep N] [--dry-run]` | Remove old runs, batch records and eval records; first fold what it removes into the experience ledger, removing nothing if that fails (see [Run records](run-records.md#the-experience-ledger)). |
 | `hrn show [--json] <id>` | Replay a recorded run. |
@@ -391,14 +391,19 @@ host restarts them", with pid, parent and start time. One on stdio is never stop
 (`hrn mcp --http`) started from an updated copy:
 
 - hrn asks the server to stop, with the token from its `--token-file`. A server with a call
-  running refuses and is left running, so no call is cut off; one that agrees takes no new call.
-  Open sessions end, and their clients initialize again.
-- It then waits up to 30 seconds for a supervisor to start the server again. If nothing answers on
-  the address by then, it starts the server itself with the same arguments, detached, its output going to
-  `mcp-<port>.log` under `HRN_HOME`. That server gets the environment of `hrn update`, so set
-  `HRN_HOME` and the like as they were. A supervisor that takes longer than that finds the port in use.
-  The server exits with code 0, so a supervisor must restart it after a clean exit too
-  (`Restart=always` in systemd, not `on-failure`).
+  running refuses, so no call is cut off; one that agrees takes no new call. Open sessions end,
+  and their clients initialize again.
+- While the server is busy, hrn asks again every 2 seconds for up to 30 minutes and restarts it
+  when the calls have ended. `--mcp-wait DURATION` sets the time, and 0 gives up at once. The new
+  build is installed before the wait. Ctrl+C or the time running out leaves the server on the old
+  build; the same command later tries again.
+- If the process that started the server still runs, it is taken for a supervisor and gets 90
+  seconds to start the server again. If that process is gone, or nothing answers by then, hrn
+  starts the server itself with the same arguments, detached, its output going to `mcp-<port>.log`
+  under `HRN_HOME`. That server gets the environment of `hrn update`, so set `HRN_HOME` and the
+  like as they were. A supervisor that takes longer finds the port in use. The server exits with
+  code 0, so a supervisor must restart it after a clean exit too (`Restart=always` in systemd, not
+  `on-failure`), and best at once: one that takes the exit for a crash backs off first.
 - Only servers of the user running the update are restarted. An elevated `hrn update` on Windows
   starts the server elevated when no supervisor does, so run it from a normal shell.
 - `--dir`, `--token-file` and `--retrieval-profile` must be full paths; otherwise the server is

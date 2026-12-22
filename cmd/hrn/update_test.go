@@ -124,7 +124,7 @@ type fakeProcesses []update.Process
 func (f fakeProcesses) Processes() ([]update.Process, error) { return []update.Process(f), nil }
 
 func TestUpdateUsageIsListed(t *testing.T) {
-	if !strings.Contains(usage, "hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]") {
+	if !strings.Contains(usage, "hrn update [--main | --ref REF | --file PATH] [--restart-mcp [--mcp-wait DURATION]] [--dry-run] [--rollback]") {
 		t.Error("the usage text does not list hrn update")
 	}
 }
@@ -177,5 +177,25 @@ func TestTheNullDeviceIsNoTerminal(t *testing.T) {
 	defer file.Close()
 	if atTerminal(null, null) || atTerminal(file, null) {
 		t.Error("output nobody reads counts as a terminal")
+	}
+}
+
+func TestUpdateMCPWaitFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{[]string{"--restart-mcp"}, 30 * time.Minute},
+		{[]string{"--restart-mcp", "--mcp-wait", "2h"}, 2 * time.Hour},
+		{[]string{"--restart-mcp", "--mcp-wait", "0"}, 0},
+	} {
+		if o, err := updateOptions(tc.args); err != nil || o.MCP.Idle != tc.want {
+			t.Errorf("%v: %v, %v; want %v", tc.args, o.MCP.Idle, err, tc.want)
+		}
+	}
+	for _, bad := range [][]string{{"--mcp-wait", "5m"}, {"--restart-mcp", "--mcp-wait", "-1m"}, {"--restart-mcp", "--mcp-wait", "soon"}} {
+		if _, err := updateOptions(bad); err == nil || !strings.Contains(err.Error(), updateUsage) {
+			t.Errorf("%v: err = %v; want a refusal with the usage", bad, err)
+		}
 	}
 }

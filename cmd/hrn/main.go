@@ -66,11 +66,12 @@ Usage:
   hrn retrieval pack --adamap ABSOLUTE_PATH --sha256 HEX
                                  compare saved evidence without model calls
   hrn version                     print the hrn version, Go version and commit, and a newer release if there is one
-  hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]
+  hrn update [--main | --ref REF | --file PATH] [--restart-mcp [--mcp-wait DURATION]] [--dry-run] [--rollback]
                                  replace every hrn on this computer with the newest release (default), a
                                  go install of REF (--main is --ref main) or a binary already built, each
                                  under a backup beside it, and restart a running hrn watch; --restart-mcp also
-                                 restarts a shared hrn mcp --http that runs no call; --rollback puts the
+                                 restarts a shared hrn mcp --http, waiting up to --mcp-wait (default 30m)
+                                 for its running calls to end; --rollback puts the
                                  backups back
   hrn runs [-n N]                 list recent runs
   hrn runs prune --older-than AGE remove old runs and records (--keep N, --dry-run)

@@ -8,13 +8,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/runlog"
 	"github.com/cristiangirlea/harness/internal/update"
 )
 
-const updateUsage = "usage: hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]"
+const updateUsage = "usage: hrn update [--main | --ref REF | --file PATH] [--restart-mcp [--mcp-wait DURATION]] [--dry-run] [--rollback]"
 
 func cmdUpdate(args []string) (int, error) {
 	opts, err := updateOptions(args)
@@ -59,6 +60,7 @@ func updateOptions(args []string) (update.Options, error) {
 	dryRun := fs.Bool("dry-run", false, "")
 	rollback := fs.Bool("rollback", false, "")
 	restartMCP := fs.Bool("restart-mcp", false, "")
+	mcpWait := fs.Duration("mcp-wait", 30*time.Minute, "")
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,6 +70,14 @@ func updateOptions(args []string) (update.Options, error) {
 	}
 	if fs.NArg() != 0 {
 		return update.Options{}, fmt.Errorf("unexpected argument %q\n%s", fs.Arg(0), updateUsage)
+	}
+	waitSet := false
+	fs.Visit(func(f *flag.Flag) { waitSet = waitSet || f.Name == "mcp-wait" })
+	if waitSet && !*restartMCP {
+		return update.Options{}, fmt.Errorf("--mcp-wait needs --restart-mcp\n%s", updateUsage)
+	}
+	if *mcpWait < 0 {
+		return update.Options{}, fmt.Errorf("--mcp-wait wants a time of 0 or more\n%s", updateUsage)
 	}
 	sources := 0
 	for _, set := range []bool{*mainBranch, *ref != "", *file != ""} {
@@ -82,6 +92,7 @@ func updateOptions(args []string) (update.Options, error) {
 		return update.Options{}, fmt.Errorf("--rollback puts the backups back; it takes no source\n%s", updateUsage)
 	}
 	opts := update.Options{DryRun: *dryRun, Rollback: *rollback, RestartMCP: *restartMCP, Home: runlog.Home()}
+	opts.MCP.Idle = *mcpWait
 	switch {
 	case *mainBranch:
 		opts.Source.Ref = "main"
