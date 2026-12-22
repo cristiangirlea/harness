@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1124, `hrn version` and `hrn backends` name a newer release, and `hrn update --restart-mcp`
+  restarts an idle shared MCP server (PR #1130). The server decides whether it is idle (`POST /stop`),
+  since only it sees an api run, which starts no process. Without a supervisor the update starts the
+  server itself after 30 seconds rather than leave it stopped. Only servers of the account running the
+  update are restarted, because their arguments decide what starts. The notice asks nothing outside a real
+  terminal, and nothing when it cannot record that it asked.
 - 2026-12-22: #845, `FuzzSummarize` no longer calls a correct trace count invented (PR #1129). The
   summary was right and its test judge wrong: it looked in the original for the line above
   `[... N more trace lines]`, which can be a `[repeated N times]` line the summary wrote. It now looks
