@@ -52,7 +52,7 @@ func TestBuildRefRunsGoInstallIntoTheGivenGOBIN(t *testing.T) {
 func TestBuildRefSaysWhenGoIsMissing(t *testing.T) {
 	b := Builder{LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
 	_, err := b.BuildRef(context.Background(), "main", t.TempDir())
-	if err == nil || err.Error() != "hrn update --ref needs Go on PATH; use a release instead" {
+	if err == nil || err.Error() != "hrn update --ref needs Go on PATH; install a downloaded release with --file instead" {
 		t.Fatalf("err = %v", err)
 	}
 }

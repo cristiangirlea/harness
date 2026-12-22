@@ -663,3 +663,41 @@ func TestRunGoesBackWhenTheSourceIsNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestRunNamesTheNewerCopyWhenAnotherIsTheRelease(t *testing.T) {
+	s := newSite(t)
+	fakeHrn(t, s.a, "the release")
+	s.versionMap[s.a] = newLine
+	s.fromMain(s.b)
+	code, err := s.run(s.releaseOptions(s.options()))
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "nothing to update: every copy is the newest release or newer", "  "+s.b+" is newer than the release, left alone")
+	if strings.Contains(s.out.String(), "the installed build is newer") {
+		t.Errorf("calls the release newer than itself:\n%s", s.out.String())
+	}
+	for _, c := range []string{s.a, s.b} {
+		if len(names(t, filepath.Dir(c))) != 1 {
+			t.Errorf("made a backup beside %s", c)
+		}
+	}
+}
+
+func TestDryRunPlansOnlyTheOlderCopyAndEndsWithTheHint(t *testing.T) {
+	s := newSite(t)
+	s.fromMain(s.a)
+	o := s.releaseOptions(s.options())
+	o.DryRun = true
+	if code, err := s.run(o); err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "would rename "+s.b)
+	if strings.Contains(s.out.String(), "would rename "+s.a) {
+		t.Errorf("plans to replace the newer copy:\n%s", s.out.String())
+	}
+	lines := strings.Split(strings.TrimSpace(s.out.String()), "\n")
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "hrn update --main takes the latest main") {
+		t.Errorf("ends with %q; want the ways to another build", last)
+	}
+}

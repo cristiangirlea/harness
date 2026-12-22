@@ -138,12 +138,20 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 			defer fmt.Fprintf(out, "hrn update --main takes the latest main, --ref v%s goes back to the release\n", want.Release)
 		}
 		if len(current) == len(hrn) {
-			if len(newer) > 0 {
-				fmt.Fprintln(out, "nothing to update: the installed build is newer than the newest release")
-			} else {
+			switch len(newer) {
+			case 0:
 				fmt.Fprintln(out, "already current")
+			case len(hrn):
+				fmt.Fprintln(out, "nothing to update: the installed build is newer than the newest release")
+			default:
+				fmt.Fprintln(out, "nothing to update: every copy is the newest release or newer")
 			}
 			if !o.RestartMCP {
+				for _, t := range hrn {
+					if newer[t] {
+						fmt.Fprintf(out, "  %s is newer than the release, left alone\n", t)
+					}
+				}
 				return 0, nil
 			}
 		}

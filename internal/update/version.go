@@ -90,7 +90,7 @@ func numbers(version string) []int {
 	return n
 }
 
-// NewerThan says that v was built after release; it is false when v's numbers do not tell.
+// NewerThan says that v is numbered above release; it is false when v's numbers do not tell.
 // Builds of main after vX.Y.Z carry the module version vX.Y.(Z+1)-0.<time>-<commit>.
 func (v Version) NewerThan(release Version) bool {
 	r := numbers(release.Release)
