@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1118, `hrn backends reset` and the watch page's save got the rule of #1112 (PR #1122):
+  a read error refuses and changes nothing, and a file that reads but does not load has its text
+  kept as `backends.unreadable.json`. `reset` used to delete the file on any failed load. The watch
+  page already kept the text, but after a read error that passed it saved over a valid file and
+  answered 204. `reset` shares the helpers of `set`; the watch page has its own check. That settles
+  what the #1112 entry left open.
 - 2026-12-22: #1112, `hrn backends set` no longer ignores a failed load of the saved preferences
   (PR #1120). It used to save without the work map and plugin settings and report success. A read
   error now refuses, since the file may hold valid settings and the error may pass; a file that

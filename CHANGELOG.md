@@ -11,6 +11,11 @@ All notable changes to this project are documented in this file. The format foll
   preferences do not load. Over a file that is not valid it keeps the old text as
   `backends.unreadable.json` and says so; when the file cannot be read it refuses and changes
   nothing ([backends](docs/backends.md)).
+- `hrn backends reset` follows the same rule. It used to delete a preferences file that did not load,
+  a stray comma being enough, with the work map and plugin settings and without a word.
+- Applying backend preferences on the watch page is refused when the saved ones could not be read.
+  It could replace a valid file, leaving its text only in `backends.unreadable.json`
+  ([watch](docs/watch.md)).
 
 ## [0.4.0] - 2026-12-22
 
