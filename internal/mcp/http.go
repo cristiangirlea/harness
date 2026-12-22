@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +22,9 @@ import (
 
 // HTTPPath is where HTTPHandler answers.
 const HTTPPath = "/mcp"
+
+// HTTPStopPath is where a POST asks the server to stop, which it does only while no call runs.
+const HTTPStopPath = "/stop"
 
 const maxHTTPBody = 4 << 20
 
@@ -51,6 +56,9 @@ type HTTPHandler struct {
 
 	mu       sync.Mutex
 	sessions map[string]*httpSession
+	calls    int // still running, those of ended sessions included
+	stopping bool
+	stopped  chan struct{}
 }
 
 type httpSession struct {
@@ -62,14 +70,30 @@ type httpSession struct {
 	inflight map[string]context.CancelFunc
 }
 
+// ReadTokenFile takes the file's one line; a trailing line break is allowed, inner space is not.
+func ReadTokenFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("--token-file: %w", err)
+	}
+	token := strings.TrimRight(string(data), "\r\n")
+	if len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+		return "", errors.New("--token-file must hold one token of at least 32 visible ASCII characters")
+	}
+	return token, nil
+}
+
 // NewHTTPHandler refuses an empty token: the server runs tools for whoever reaches it.
 func NewHTTPHandler(s *Server, token string) (*HTTPHandler, error) {
 	if token == "" {
 		return nil, errors.New("an HTTP MCP server needs a token")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &HTTPHandler{server: s, auth: []byte("Bearer " + token), ctx: ctx, cancel: cancel, sessions: map[string]*httpSession{}}, nil
+	return &HTTPHandler{server: s, auth: []byte("Bearer " + token), ctx: ctx, cancel: cancel, sessions: map[string]*httpSession{}, stopped: make(chan struct{})}, nil
 }
+
+// Stopping is closed once the handler has agreed to stop; from then on it starts no call.
+func (h *HTTPHandler) Stopping() <-chan struct{} { return h.stopped }
 
 // Close cancels every running handler and ends all sessions.
 func (h *HTTPHandler) Close() {
@@ -100,7 +124,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Armed before any refusal: the server drains an unread body before it answers.
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(httpIOWait))
-	if r.URL.Path != HTTPPath {
+	if r.URL.Path != HTTPPath && r.URL.Path != HTTPStopPath {
 		http.NotFound(w, r)
 		return
 	}
@@ -121,6 +145,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if r.URL.Path == HTTPStopPath {
+		h.stop(w, r)
+		return
+	}
 	if v := r.Header.Get("MCP-Protocol-Version"); v != "" && !versionSupported(v) {
 		http.Error(w, "unsupported MCP-Protocol-Version", http.StatusBadRequest)
 		return
@@ -133,6 +161,31 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Allow", "POST, DELETE")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// stop decides and refuses later calls under one lock, so no call can start in between.
+func (h *HTTPHandler) stop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	h.mu.Lock()
+	calls, first := h.calls, !h.stopping
+	if calls == 0 {
+		h.stopping = true
+	}
+	h.mu.Unlock()
+	if calls > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]int{"running": calls})
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	if first {
+		close(h.stopped)
 	}
 }
 
@@ -210,7 +263,15 @@ func (h *HTTPHandler) serve(w http.ResponseWriter, r *http.Request, rc *http.Res
 	key := idKey(m.ID)
 	// Serialize call registration and completion with eviction so the chosen session stays eligible.
 	h.mu.Lock()
+	if h.stopping {
+		h.mu.Unlock()
+		http.Error(w, "the server is stopping", http.StatusServiceUnavailable)
+		return
+	}
 	err := sess.start(key, cancel)
+	if err == nil {
+		h.calls++
+	}
 	h.mu.Unlock()
 	if err != nil {
 		if errors.Is(err, errSessionEnded) {
@@ -223,6 +284,7 @@ func (h *HTTPHandler) serve(w http.ResponseWriter, r *http.Request, rc *http.Res
 	defer func() {
 		h.mu.Lock()
 		sess.finish(key)
+		h.calls--
 		h.mu.Unlock()
 	}()
 

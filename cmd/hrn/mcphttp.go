@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,19 +12,6 @@ import (
 
 	"github.com/cristiangirlea/harness/internal/mcp"
 )
-
-// readMCPToken takes the file's one line; a trailing line break is allowed, inner space is not.
-func readMCPToken(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("--token-file: %w", err)
-	}
-	token := strings.TrimRight(string(data), "\r\n")
-	if len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
-		return "", errors.New("--token-file must hold one token of at least 32 visible ASCII characters")
-	}
-	return token, nil
-}
 
 // listenLoopback refuses any address another machine could reach; localhost binds 127.0.0.1, never a resolved name.
 func listenLoopback(addr string) (net.Listener, error) {
@@ -57,6 +43,8 @@ func serveMCPHTTP(ctx context.Context, server *mcp.Server, ln net.Listener, toke
 		h.Close()
 		return err
 	case <-ctx.Done():
+	case <-h.Stopping():
+		fmt.Fprintln(os.Stderr, "hrn mcp: stopping, as asked by a client with the token")
 	}
 	h.Close()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

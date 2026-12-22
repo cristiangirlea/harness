@@ -25,6 +25,8 @@ type Options struct {
 	Source   Source
 	DryRun   bool
 	Rollback bool
+	// RestartMCP also restarts the shared (--http) MCP servers that run no call.
+	RestartMCP bool
 
 	Running   string   // the executable to start the target list from (default: os.Executable)
 	Dirs      []string // folders searched for hrn copies (default: InstallDirs)
@@ -34,6 +36,7 @@ type Options struct {
 	Version   VersionFunc
 	Lister    ProcessLister
 	Restarter Restarter
+	MCP       MCPRestarter
 	Build     func(ctx context.Context, ref, dir string) (string, error)
 	Now       func() time.Time
 }
@@ -80,8 +83,9 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	// Renaming changes process paths, so capture them first.
 	var watches []Watch
 	var mcps []Process
-	if procs, err := o.Lister.Processes(); err != nil {
-		fmt.Fprintf(out, "could not list processes: %v; restart hrn watch by hand\n", err)
+	procs, listErr := o.Lister.Processes()
+	if listErr != nil {
+		fmt.Fprintf(out, "could not list processes: %v; restart hrn watch by hand\n", listErr)
 	} else {
 		watches, mcps = WatchesOf(procs, hrn), MCPServersOf(procs, hrn)
 	}
@@ -128,7 +132,9 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		}
 		if len(current) == len(hrn) {
 			fmt.Fprintln(out, "already current")
-			return 0, nil
+			if !o.RestartMCP {
+				return 0, nil
+			}
 		}
 		fmt.Fprintln(out, "targets:")
 		for _, t := range hrn {
@@ -166,13 +172,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	}
 
 	for _, w := range watches {
-		exe := Resolved(w.Exe)
-		target := ""
-		for _, t := range hrn {
-			if samePath(exe, Resolved(t)) {
-				target = t
-			}
-		}
+		target := targetOf(w.Exe, hrn)
 		if current[target] {
 			continue
 		}
@@ -192,12 +192,11 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		}
 		fmt.Fprintf(out, "watch restarted on %s (pid %d, log %s)\n", w.Addr, pid, log)
 	}
-	if len(mcps) > 0 {
-		fmt.Fprintln(out, "still on the old build until their host restarts them:")
-		for _, p := range mcps {
-			fmt.Fprintf(out, "  %s\n", DescribeProcess(p))
-		}
+	if listErr != nil && o.RestartMCP {
+		fmt.Fprintln(out, "no mcp server was restarted: the processes could not be listed")
+		failed++
 	}
+	failed += o.mcpServers(ctx, out, mcps, hrn, done, current)
 	if o.DryRun {
 		fmt.Fprintln(out, "dry run: nothing changed")
 	}
@@ -287,6 +286,7 @@ func (o *Options) defaults() error {
 	if o.Restarter.Home == "" {
 		o.Restarter.Home = o.Home
 	}
+	o.MCP.defaults()
 	if o.Build == nil {
 		o.Build = Builder{}.BuildRef
 	}

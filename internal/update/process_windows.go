@@ -89,8 +89,8 @@ func systemProcesses() ([]Process, error) {
 		image := syscall.UTF16ToString(entry.ExeFile[:])
 		names[p.PID] = image
 		p.Exe = image
-		if path, args, start := inspect(entry.ProcessID); path != "" {
-			p.Exe, p.Args, p.Start = path, args, start
+		if path, args, start, owner := inspect(entry.ProcessID); path != "" {
+			p.Exe, p.Args, p.Start, p.Owner = path, args, start, owner
 		}
 		procs = append(procs, p)
 		entry.Size = uint32(unsafe.Sizeof(entry))
@@ -103,16 +103,16 @@ func systemProcesses() ([]Process, error) {
 }
 
 // Restricted processes may permit only limited reads; unavailable fields stay empty.
-func inspect(pid uint32) (path string, args []string, start time.Time) {
+func inspect(pid uint32) (path string, args []string, start time.Time, owner string) {
 	if pid == 0 {
-		return "", nil, time.Time{}
+		return "", nil, time.Time{}, ""
 	}
 	full := true
 	h, _, _ := procOpenProcess.Call(processQueryInformation|processVMRead, 0, uintptr(pid))
 	if h == 0 {
 		full = false
 		if h, _, _ = procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid)); h == 0 {
-			return "", nil, time.Time{}
+			return "", nil, time.Time{}, ""
 		}
 	}
 	defer syscall.CloseHandle(syscall.Handle(h))
@@ -136,7 +136,33 @@ func inspect(pid uint32) (path string, args []string, start time.Time) {
 			}
 		}
 	}
-	return path, args, start
+	return path, args, start, ownerOf(syscall.Handle(h))
+}
+
+// ownerOf is the SID a process runs as.
+func ownerOf(h syscall.Handle) string {
+	var t syscall.Token
+	if syscall.OpenProcessToken(h, syscall.TOKEN_QUERY, &t) != nil {
+		return ""
+	}
+	defer t.Close()
+	u, err := t.GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	sid, err := u.User.Sid.String()
+	if err != nil {
+		return ""
+	}
+	return sid
+}
+
+func currentOwner() string {
+	h, err := syscall.GetCurrentProcess()
+	if err != nil {
+		return ""
+	}
+	return ownerOf(h)
 }
 
 func commandLine(h uintptr) (string, error) {

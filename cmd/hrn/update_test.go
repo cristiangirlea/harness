@@ -124,7 +124,58 @@ type fakeProcesses []update.Process
 func (f fakeProcesses) Processes() ([]update.Process, error) { return []update.Process(f), nil }
 
 func TestUpdateUsageIsListed(t *testing.T) {
-	if !strings.Contains(usage, "hrn update [--main | --ref REF | --file PATH] [--dry-run] [--rollback]") {
+	if !strings.Contains(usage, "hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]") {
 		t.Error("the usage text does not list hrn update")
+	}
+}
+
+func TestUpdateRestartsMCPServersOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--restart-mcp"}, true}, {[]string{"--rollback", "--restart-mcp"}, true}} {
+		if o, err := updateOptions(tc.args); err != nil || o.RestartMCP != tc.want {
+			t.Errorf("%v: restart %v, %v; want %v", tc.args, o.RestartMCP, err, tc.want)
+		}
+	}
+}
+
+func TestReleaseNoticeIsForAPersonAtATerminal(t *testing.T) {
+	asked := 0
+	notice := func() update.Notice {
+		return update.Notice{Home: t.TempDir(), Current: "0.4.0", Latest: func(context.Context) (string, error) { asked++; return "v0.5.0", nil }}
+	}
+	var out bytes.Buffer
+	t.Setenv("HRN_NO_UPDATE_CHECK", "")
+	noteNewRelease(&out, false, notice())
+	if out.Len() != 0 || asked != 0 {
+		t.Errorf("without a terminal it asked %d times and said %q", asked, out.String())
+	}
+	noteNewRelease(&out, true, notice())
+	if out.String() != "hrn v0.5.0 is available (this is 0.4.0): run hrn update\n" {
+		t.Errorf("said %q", out.String())
+	}
+	out.Reset()
+	asked = 0
+	t.Setenv("HRN_NO_UPDATE_CHECK", "1")
+	noteNewRelease(&out, true, notice())
+	if out.Len() != 0 || asked != 0 {
+		t.Errorf("switched off, it asked %d times and said %q", asked, out.String())
+	}
+}
+
+func TestTheNullDeviceIsNoTerminal(t *testing.T) {
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if atTerminal(null, null) || atTerminal(file, null) {
+		t.Error("output nobody reads counts as a terminal")
 	}
 }

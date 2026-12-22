@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ type Process struct {
 	Args       []string
 	Start      time.Time
 	ParentName string
+	Owner      string // uid or SID; empty when unknown
 }
 
 // ProcessLister lists running processes.
@@ -62,7 +64,7 @@ func parsePS(out []byte, lookPath func(string) (string, error)) []Process {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) < 8 {
+		if len(f) < 9 {
 			continue
 		}
 		pid, err := strconv.Atoi(f[0])
@@ -70,13 +72,13 @@ func parsePS(out []byte, lookPath func(string) (string, error)) []Process {
 			continue
 		}
 		ppid, _ := strconv.Atoi(f[1])
-		p := Process{PID: pid, PPID: ppid, Exe: f[7], Args: f[8:]}
+		p := Process{PID: pid, PPID: ppid, Owner: f[2], Exe: f[8], Args: f[9:]}
 		if !strings.ContainsRune(p.Exe, '/') {
 			if path, err := lookPath(p.Exe); err == nil && filepath.IsAbs(path) {
 				p.Exe = path
 			}
 		}
-		if t, err := time.ParseInLocation("Mon Jan _2 15:04:05 2006", strings.Join(f[2:7], " "), time.Local); err == nil {
+		if t, err := time.ParseInLocation("Mon Jan _2 15:04:05 2006", strings.Join(f[3:8], " "), time.Local); err == nil {
 			p.Start = t
 		}
 		names[pid] = filepath.Base(p.Exe)
@@ -107,6 +109,36 @@ func fromTargets(procs []Process, targets []string, sub string) []Process {
 		}
 	}
 	return out
+}
+
+// hrn.exe~ is where go install moves a binary that is running on Windows.
+var asideRE = regexp.MustCompile(`^(hrn-.+\.(prev|rolledback)(\.exe)?|hrn\.exe~)$`)
+
+// mcpTarget also knows a binary that was renamed aside while it ran, as the system then reports the new name.
+func mcpTarget(exe string, targets []string) (target string, aside bool) {
+	if t := targetOf(exe, targets); t != "" {
+		return t, false
+	}
+	exe = Resolved(exe)
+	if !asideRE.MatchString(filepath.Base(exe)) {
+		return "", false
+	}
+	for _, t := range targets {
+		if samePath(filepath.Dir(exe), filepath.Dir(Resolved(t))) {
+			return t, true
+		}
+	}
+	return "", false
+}
+
+func targetOf(exe string, targets []string) string {
+	exe = Resolved(exe)
+	for _, t := range targets {
+		if samePath(exe, Resolved(t)) {
+			return t
+		}
+	}
+	return ""
 }
 
 // Resolved expands symlinks and Windows 8.3 names, returning path on failure.

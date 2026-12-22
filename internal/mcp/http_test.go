@@ -864,3 +864,158 @@ func TestHTTPDeleteBeforeDispatchNeverStartsTheCall(t *testing.T) {
 		})
 	}
 }
+
+// stop posts to the stop path and returns the status and body.
+func (p *httpPeer) stop(method string, header map[string]string) (int, string) {
+	p.t.Helper()
+	q := *p
+	q.url = strings.TrimSuffix(p.url, HTTPPath) + HTTPStopPath
+	resp := q.request(context.Background(), method, "", "", header)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func (p *httpPeer) stopping() bool {
+	select {
+	case <-p.h.Stopping():
+		return true
+	default:
+		return false
+	}
+}
+
+func TestHTTPAnIdleServerStopsAndTakesNoNewCall(t *testing.T) {
+	p := newHTTPPeer(t, echoServer())
+	id := p.initialize(`{}`)
+	for range 2 { // asking twice is harmless
+		if code, _ := p.stop(http.MethodPost, nil); code != http.StatusAccepted {
+			t.Fatalf("status %d, want 202", code)
+		}
+	}
+	if !p.stopping() {
+		t.Fatal("the server agreed to stop and did not say so")
+	}
+	for _, r := range []*http.Response{
+		p.post(id, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`),
+		p.post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}`),
+	} {
+		r.Body.Close()
+		if r.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("a call after the stop: status %d, want 503", r.StatusCode)
+		}
+	}
+}
+
+func TestHTTPABusyServerRefusesToStop(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	p := newHTTPPeer(t, slowServer(started, stopped))
+	id := p.initialize(`{}`)
+	p.startCall(id, `{"jsonrpc":"2.0","id":"w1","method":"tools/call","params":{"name":"wait"}}`)
+	waitFor(t, started, "the tool did not start")
+	if code, body := p.stop(http.MethodPost, nil); code != http.StatusConflict || strings.TrimSpace(body) != `{"running":1}` {
+		t.Fatalf("status %d, body %q; want 409 naming one call", code, body)
+	}
+	if p.stopping() {
+		t.Fatal("a refused stop still stops the server")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("the refused stop cancelled the call")
+	default:
+	}
+
+	p.post(id, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w1"}}`).Body.Close()
+	waitFor(t, stopped, "the call did not end")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if code, _ := p.stop(http.MethodPost, nil); code == http.StatusAccepted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server still counts a call that ended")
+		}
+	}
+}
+
+// A call whose session was ended is still winding down, so the server is not idle yet.
+func TestHTTPCountsACallWhoseSessionEnded(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := NewServer(Implementation{Name: "slow", Version: "1"}, "")
+	srv.AddTool(Tool{Name: "stubborn", Handler: func(context.Context, Call) (CallResult, error) {
+		close(started)
+		<-release
+		return CallResult{}, nil
+	}})
+	p := newHTTPPeer(t, srv)
+	defer close(release)
+	id := p.initialize(`{}`)
+	p.startCall(id, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"stubborn"}}`)
+	waitFor(t, started, "the tool did not start")
+	p.request(context.Background(), http.MethodDelete, id, "", nil).Body.Close()
+	if code, _ := p.stop(http.MethodPost, nil); code != http.StatusConflict {
+		t.Fatalf("status %d with a call still running, want 409", code)
+	}
+}
+
+func TestHTTPStopNeedsTheTokenAndALoopbackCaller(t *testing.T) {
+	p := newHTTPPeer(t, echoServer())
+	for _, tc := range []struct {
+		method string
+		header map[string]string
+		want   int
+	}{
+		{http.MethodPost, map[string]string{"Authorization": ""}, http.StatusUnauthorized},
+		{http.MethodPost, map[string]string{"Authorization": "Bearer wrong"}, http.StatusUnauthorized},
+		{http.MethodPost, map[string]string{"Origin": "http://evil.invalid"}, http.StatusForbidden},
+		{http.MethodGet, nil, http.StatusMethodNotAllowed},
+	} {
+		if code, _ := p.stop(tc.method, tc.header); code != tc.want {
+			t.Errorf("%s %v: status %d, want %d", tc.method, tc.header, code, tc.want)
+		}
+	}
+	if p.stopping() {
+		t.Fatal("a refused request stopped the server")
+	}
+}
+
+func TestHTTPAPanicOrARepeatedIDLeavesTheServerStoppable(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := NewServer(Implementation{Name: "slow", Version: "1"}, "")
+	srv.AddTool(Tool{Name: "boom", Handler: func(context.Context, Call) (CallResult, error) { panic("boom") }})
+	srv.AddTool(Tool{Name: "hold", Handler: func(context.Context, Call) (CallResult, error) {
+		close(started)
+		<-release
+		return CallResult{}, nil
+	}})
+	p := newHTTPPeer(t, srv)
+	id := p.initialize(`{}`)
+	r := p.post(id, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"boom"}}`)
+	_, _ = io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+
+	hold := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hold"}}`
+	running := p.post(id, hold)
+	defer running.Body.Close()
+	waitFor(t, started, "the tool did not start")
+	r = p.post(id, hold)
+	r.Body.Close()
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a repeated id: status %d, want 400", r.StatusCode)
+	}
+	if code, body := p.stop(http.MethodPost, nil); code != http.StatusConflict || !strings.Contains(body, `"running":1`) {
+		t.Fatalf("status %d, body %q; want one running call", code, body)
+	}
+	close(release)
+	_, _ = io.Copy(io.Discard, running.Body)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if code, _ := p.stop(http.MethodPost, nil); code == http.StatusAccepted {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a call that ended is still counted")
+		}
+	}
+}
