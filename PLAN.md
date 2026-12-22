@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #845, `FuzzSummarize` no longer calls a correct trace count invented (PR #1129). The
+  summary was right and its test judge wrong: it looked in the original for the line above
+  `[... N more trace lines]`, which can be a `[repeated N times]` line the summary wrote. It now looks
+  for the end of a run of the folded line, of the length the fold states. Test code only. The judge
+  still matches lines by their text, so another run of the same line and length can carry a wrong
+  count; `valid`, which hrn uses, builds the log summary again and compares.
 - 2026-12-22: #1054, the `fix-test` check runs on `pull_request` (PR #1126). GitHub blocks
   `pull_request_target` on public repositories by default since 2026-12-02, so every run since
   2026-12-04 ended before a job started. The job checks out main, so the checker still does not come
