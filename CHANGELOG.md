@@ -27,6 +27,9 @@ All notable changes to this project are documented in this file. The format foll
 - On Windows a save of the backend preferences (`hrn backends set`, the watch page) is less likely
   to be refused when several saves arrive at once on a busy machine: a save now waits random,
   growing times between tries, for up to three seconds, instead of retrying in step with the others.
+- On Windows a command that starts at the moment the backend preferences are being saved, and finds
+  their file missing, waits up to two seconds for the new one instead of running with the built-in
+  defaults ([backends](docs/backends.md)).
 - `hrn batch` no longer tries a claude or codex task with `command_gate` four times when its mode is
   not `yolo`: the gate refuses that mode every time, so the task now ends after one attempt instead of
   waiting about 35 seconds first.
