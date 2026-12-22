@@ -297,6 +297,14 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1135, `hrn update --restart-mcp` waits for the running calls of a shared server (PR #1137).
+  It asks the same server again every 2 seconds instead of queueing the stop there, so a server that is
+  replaced meanwhile is left alone. A live parent process counts as a supervisor and gets 90 seconds to
+  start the server again; hrn starts it itself only after that, or at once when the parent is gone, since
+  two servers on one port are worse than a wait.
+- 2026-12-22: #1134, `hrn update` never replaces a newer build with the newest release (PR #1136). It
+  compared only whether two builds are the same. The module version (`v0.4.1-0...`) or hrn's own number
+  decides which is newer; going back needs a named source or `--rollback`.
 - 2026-12-22: #1124, `hrn version` and `hrn backends` name a newer release, and `hrn update --restart-mcp`
   restarts an idle shared MCP server (PR #1130). The server decides whether it is idle (`POST /stop`),
   since only it sees an api run, which starts no process. Without a supervisor the update starts the
