@@ -212,7 +212,7 @@ func finish(res *Result, started time.Time) Result {
 }
 
 // Version is reported to MCP peers as the hrn version.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // DefaultBackendName prefers API credentials, otherwise claude.
 func DefaultBackendName() string {

@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - `hrn exec` takes `command_gate` on a task, so a supervising program can have that task's commands
@@ -129,6 +131,7 @@ Changes merged before this file was kept are in [the comparison](https://github.
 
 The first tagged release: 515 merged pull requests, listed in [the history up to v0.2.0](https://github.com/cristiangirlea/harness/commits/v0.2.0).
 
-[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/cristiangirlea/harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cristiangirlea/harness/releases/tag/v0.2.0
