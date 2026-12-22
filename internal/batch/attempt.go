@@ -285,6 +285,10 @@ func (s *taskRun) resolveRoute() (taskRoute, error) {
 		return taskRoute{}, err
 	}
 	backends = append(backends, firstList(s.t.Retry, s.spec.Retry)...)
+	// Routing may have named the backend, which the spec's own check could not know.
+	if err := s.t.checkGatedRetryK(s.spec, backends[len(backends)-1]); err != nil {
+		return taskRoute{}, err
+	}
 	gates := firstList(s.t.Gate, s.spec.Gate)
 	guard := protection{globs: firstList(s.t.Protect, s.spec.Protect), fail: firstOf(s.t.ProtectMode, s.spec.ProtectMode) == ProtectFail, base: s.taskBase}
 	gateTimeout := defaultGateTimeout
@@ -735,7 +739,7 @@ func proposeAdditions(ctx context.Context, backendName string, t Task, tr TaskRe
 		return nil, err
 	}
 	prompt := fmt.Sprintf("Task: %s\nFailing gate: %s\nRun record: %s\nPropose exactly %d distinct short brief additions as a JSON array of strings.", t.Prompt, gate, tail(string(record), 8192), k)
-	opts.Mode = agent.ModeReadOnly
+	opts.Mode = proposalMode
 	r := agent.Run(ctx, b, agent.Task{Prompt: prompt, Dir: root, Purpose: "plan", Options: opts, Knowledge: remote.SearcherFromEnv}, func(agent.Event) {})
 	if r.Status != agent.StatusOK {
 		return nil, fmt.Errorf("proposal failed: %s", r.Error)
@@ -783,12 +787,15 @@ func runBestOfK(ctx context.Context, spec *Spec, batchID string, kept *keptSlots
 		notify(Event{Task: t.ID, Kind: "decision", Text: message})
 	}
 	decision("proposal", fmt.Sprintf("best-of-k: proposing %d additions", k), flow.StatusOK)
-	backend := firstOf(t.Backend, spec.Backend)
+	chosen := firstOf(t.Backend, spec.Backend, resolve.DefaultBackendNameIn(runlog.Home()))
+	backend, opts := chosen, t.Options.Over(spec.Options)
 	if len(tr.Attempts) > 0 {
-		backend = tr.Attempts[len(tr.Attempts)-1].Backend
+		backend = firstOf(tr.Attempts[len(tr.Attempts)-1].Backend, chosen)
 	}
-	backend = firstOf(backend, resolve.DefaultBackendNameIn(runlog.Home()))
-	additions, err := proposeAdditions(ctx, backend, t, tr, k, root, t.Options.Over(spec.Options))
+	if backend != chosen {
+		opts.Model, opts.Effort = "", "" // named for the chosen backend, as in modelFor
+	}
+	additions, err := proposeAdditions(ctx, backend, t, tr, k, root, opts)
 	if err != nil {
 		tr.Error = strings.TrimSpace(tr.Error + "\n" + err.Error())
 		if ctx.Err() != nil {
@@ -801,7 +808,7 @@ func runBestOfK(ctx context.Context, spec *Spec, batchID string, kept *keptSlots
 	}
 	results := make([]TaskResult, len(additions))
 	candidateSpec := *spec
-	candidateSpec.Retry = nil
+	candidateSpec.Retry, candidateSpec.RetryK = nil, 0
 	var wg sync.WaitGroup
 	var candidateMu sync.Mutex
 	tr.Candidates = make([]RetryCandidate, len(additions))
