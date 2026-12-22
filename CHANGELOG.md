@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - `hrn exec` takes `command_gate` on a task, so a supervising program can have that task's commands
@@ -21,9 +23,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- On Windows `hrn plugin install` no longer fails with "Access is denied" when another program,
-  such as a scanner, briefly has the new executable open: it waits for up to two seconds before
-  moving the plugin into place.
+- On Windows a first `hrn plugin install` of a plugin no longer fails with "Access is denied" when
+  another program, such as a scanner, has the new executable open for a moment: it retries for up to
+  two seconds. Replacing an installed plugin still fails at once while its file is in use.
 - On Windows a save of the backend preferences (`hrn backends set`, the watch page) is less likely
   to be refused when several saves arrive at once on a busy machine: a save now waits random,
   growing times between tries, for up to three seconds, instead of retrying in step with the others.
@@ -129,6 +131,7 @@ Changes merged before this file was kept are in [the comparison](https://github.
 
 The first tagged release: 515 merged pull requests, listed in [the history up to v0.2.0](https://github.com/cristiangirlea/harness/commits/v0.2.0).
 
-[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/cristiangirlea/harness/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/cristiangirlea/harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cristiangirlea/harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cristiangirlea/harness/releases/tag/v0.2.0

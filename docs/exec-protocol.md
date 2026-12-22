@@ -40,7 +40,7 @@ hrn       -> result                (always the last line after accepted; then ex
 
 ```json
 {"v":1,"seq":1,"type":"hello","time":"...","protocol":"v1",
- "hrn":{"version":"0.3.0","revision":"<vcs revision or unknown>","go":"go1.27.5"},
+ "hrn":{"version":"0.4.0","revision":"<vcs revision or unknown>","go":"go1.27.5"},
  "pid":1234,
  "limits":{"max_input_line":4194304,"max_event_text":262144},
  "backends":[

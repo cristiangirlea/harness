@@ -3,7 +3,7 @@
 # platform, named hrn_<version>_<os>_<arch>[.exe], and SHA256SUMS. The release
 # workflow runs it on a v* tag; run it by hand to check a release before tagging:
 #
-#   .github/release.sh v0.3.0
+#   .github/release.sh v0.4.0
 #
 # The tag must match agent.Version, so `hrn version` and the release agree.
 # Without a tag it builds the declared version, which is how CI dry-runs it.
