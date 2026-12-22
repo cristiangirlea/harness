@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `hrn backends set` no longer drops the work map and plugin settings without a word when the saved
+  preferences do not load. Over a file that is not valid it keeps the old text as
+  `backends.unreadable.json` and says so; when the file cannot be read it refuses and changes
+  nothing ([backends](docs/backends.md)).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

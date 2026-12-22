@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1112, `hrn backends set` no longer ignores a failed load of the saved preferences
+  (PR #1120). It used to save without the work map and plugin settings and report success. A read
+  error now refuses, since the file may hold valid settings and the error may pass; a file that
+  reads but does not load is still replaced, as an existing test asks, with its text kept as
+  `backends.unreadable.json`, the name the watch page uses. The notice comes after the save, so a
+  refused save does not claim it. `hrn backends reset` still deletes a file that does not load
+  (#1118).
 - 2026-12-22: #1106, a load during a save of the backend preferences waits for the file instead of
   returning the defaults (PR #1113). On Windows the name is briefly absent inside the rename, and so
   is the temporary file, so a reader cannot see a save from that; plain, `os.Root` and POSIX renames
