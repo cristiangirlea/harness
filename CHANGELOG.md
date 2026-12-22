@@ -10,12 +10,15 @@ All notable changes to this project are documented in this file. The format foll
 - `hrn version` and `hrn backends` say when a newer release exists, at a terminal only. They ask GitHub
   at most once a day; `HRN_NO_UPDATE_CHECK=1` turns it off
   ([commands](docs/commands.md#a-newer-release)).
-- `hrn update --restart-mcp` also restarts a shared `hrn mcp --http` server on the new build when no call
-  is running on it. A server of v0.4.0 or earlier has to be restarted by hand once
-  ([commands](docs/commands.md#hrn-update)).
+- `hrn update --restart-mcp` also restarts a shared `hrn mcp --http` server on the new build. It waits for
+  the server's running calls to end, up to 30 minutes or `--mcp-wait`, and cuts none off. A server of
+  v0.4.0 or earlier has to be restarted by hand once ([commands](docs/commands.md#hrn-update)).
 
 ### Fixed
 
+- `hrn update` without a flag no longer replaces a newer build, such as one of `main`, with the newest
+  release. It leaves that copy alone and says how to get another build; `--ref`, `--file` and
+  `--rollback` still go back ([commands](docs/commands.md#hrn-update)).
 - `hrn backends set` no longer drops the work map and plugin settings without a word when the saved
   preferences do not load. Over a file that is not valid it keeps the old text as
   `backends.unreadable.json` and says so; when the file cannot be read it refuses and changes
