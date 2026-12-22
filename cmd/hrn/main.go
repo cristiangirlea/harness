@@ -688,6 +688,25 @@ func cliBackendLayers(stderr io.Writer) (resolve.Layers, error) {
 	return layers, err
 }
 
+// keepInvalidPreferences copies a file that reads but does not load, so a save over it loses nothing.
+func keepInvalidPreferences(home string, loadErr error) (kept string, err error) {
+	const refused = "backends set: the saved preferences could not be read, so nothing was changed: %w"
+	// A failed read may pass, and the file may hold valid settings.
+	var read *os.PathError
+	if errors.As(loadErr, &read) {
+		return "", fmt.Errorf(refused, loadErr)
+	}
+	data, err := prefs.Raw(home)
+	if err != nil {
+		return "", fmt.Errorf(refused, err)
+	}
+	kept = filepath.Join(home, "backends.unreadable.json")
+	if err := os.WriteFile(kept, data, 0o600); err != nil {
+		return "", fmt.Errorf("backends set: the saved preferences are not valid and could not be kept, so nothing was changed: %w", err)
+	}
+	return kept, nil
+}
+
 func cmdBackends(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -730,7 +749,7 @@ func cmdBackends(args []string) error {
 			if set["max-cost"] && *billing != "metered" {
 				return errors.New("backends set: --max-cost needs --billing metered")
 			}
-			p, _ := org.LoadUser(runlog.Home())
+			p, loadErr := org.LoadUser(runlog.Home())
 			p.EnabledNames = nil
 			p.DefaultName = *def
 			p.LocalAPI = *localAPI
@@ -794,8 +813,17 @@ func cmdBackends(args []string) error {
 			if *localAPI != "" && !slices.Contains(effective.EnabledNames, "api") {
 				return errors.New("backends set: --local-api needs api in --only")
 			}
+			kept := ""
+			if loadErr != nil {
+				if kept, err = keepInvalidPreferences(runlog.Home(), loadErr); err != nil {
+					return err
+				}
+			}
 			if err := org.SaveUser(runlog.Home(), p); err != nil {
 				return err
+			}
+			if kept != "" {
+				fmt.Fprintf(os.Stderr, "hrn: %v; the old text is kept in %s, and the work map and plugin settings in it are not carried over\n", loadErr, kept)
 			}
 		case "reset":
 			if len(args) != 1 {
