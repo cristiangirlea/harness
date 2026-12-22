@@ -3,6 +3,7 @@ package watch
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,9 @@ func backendsDigest() (string, error) {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
+
+// Tests swap this to fail one load and let the next read work.
+var loadUserPreferences = prefs.Org.LoadUser
 
 func (s *server) saveBackends(w http.ResponseWriter, r *http.Request) {
 	client := s.actionClient(w, r)
@@ -99,7 +103,14 @@ func (s *server) saveBackends(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	had, loadErr := org.LoadUser(runlog.Home())
+	had, loadErr := loadUserPreferences(org, runlog.Home())
+	// A failed read may pass, and the file may hold valid settings.
+	var read *os.PathError
+	if errors.As(loadErr, &read) {
+		s.writeRefusal(client, "/backends", "preferences could not be read")
+		http.Error(w, "Backend preferences could not be read", http.StatusInternalServerError)
+		return
+	}
 	if org.Locks("enabled") || len(had.EnabledNames) == 0 && len(org.EnabledNames) > 0 && sameEnabled {
 		p.EnabledNames = had.EnabledNames
 	}

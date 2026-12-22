@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -673,6 +674,34 @@ func TestBackendsCardOrganisationLocksAndSaves(t *testing.T) {
 	w = request("POST", "/backends", backendBodyForTest(t, `{"enabled":["codex"]}`))
 	if w.Code != http.StatusInternalServerError || strings.TrimSpace(w.Body.String()) != "Backend preferences could not be read" {
 		t.Fatalf("unreadable policy save = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestBackendsSaveIsRefusedWhenTheLoadFailsOnAReadThatThenWorks(t *testing.T) {
+	t.Setenv("HRN_HOME", prefstest.TempDir(t))
+	prefstest.OrgPath(t)
+	path := filepath.Join(runlog.Home(), "backends.json")
+	saved := `{"work_map_repos":["one"],"enabled":["claude"]}`
+	prefstest.Write(t, path, saved)
+	body := backendBodyForTest(t, `{"enabled":["codex"]}`)
+	old := loadUserPreferences
+	loadUserPreferences = func(prefs.Org, string) (prefs.Prefs, error) {
+		return prefs.Prefs{}, &os.PathError{Op: "open", Path: path, Err: errors.New("used by another process")}
+	}
+	t.Cleanup(func() { loadUserPreferences = old })
+	w := backendRequest(New(t.Context(), Options{Key: "key"}), "POST", "/backends", "127.0.0.1:1", "localhost", "key", "", body)
+	if w.Code != http.StatusInternalServerError || strings.TrimSpace(w.Body.String()) != "Backend preferences could not be read" {
+		t.Errorf("save after a failed read = %d %s", w.Code, w.Body)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != saved {
+		t.Errorf("preferences are now %q, %v; want them as they were", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(runlog.Home(), "backends.unreadable.json")); !os.IsNotExist(err) {
+		t.Errorf("a copy of a valid file was kept: %v", err)
+	}
+	audit, err := os.ReadFile(filepath.Join(runlog.Home(), "watch-audit.jsonl"))
+	if err != nil || strings.Count(string(audit), `"result":"refused"`) != 1 {
+		t.Errorf("audit = %s, %v; want one refusal", audit, err)
 	}
 }
 

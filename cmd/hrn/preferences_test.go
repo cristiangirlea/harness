@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -283,8 +284,8 @@ func TestBackendsRecoversBrokenPreferences(t *testing.T) {
 	}
 }
 
-// backendsSetStderr runs hrn backends with args and returns what it wrote to stderr.
-func backendsSetStderr(t *testing.T, args ...string) (string, error) {
+// backendsStderr runs hrn backends with args and returns what it wrote to stderr.
+func backendsStderr(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
 	if err != nil {
@@ -313,7 +314,7 @@ func TestBackendsSetKeepsTheTextOfInvalidPreferencesBesideTheNewFile(t *testing.
 			prefstest.OrgPath(t)
 			kept := filepath.Join(home, "backends.unreadable.json")
 			prefstest.Write(t, filepath.Join(home, "backends.json"), tc.old)
-			stderr, err := backendsSetStderr(t, "set", "--only", "codex")
+			stderr, err := backendsStderr(t, "set", "--only", "codex")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +328,7 @@ func TestBackendsSetKeepsTheTextOfInvalidPreferencesBesideTheNewFile(t *testing.
 				t.Fatalf("stderr %q does not say where the old settings are", stderr)
 			}
 			// The file is valid now, so another set has nothing to keep and leaves the copy alone.
-			if stderr, err := backendsSetStderr(t, "set", "--only", "claude"); err != nil || strings.Contains(stderr, kept) {
+			if stderr, err := backendsStderr(t, "set", "--only", "claude"); err != nil || strings.Contains(stderr, kept) {
 				t.Fatalf("second set: stderr %q, %v", stderr, err)
 			}
 			if data, err := os.ReadFile(kept); err != nil || string(data) != tc.old {
@@ -345,7 +346,7 @@ func TestBackendsSetRefusesWhenThePreferencesCannotBeRead(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "backends.json", "in the way"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, err := backendsSetStderr(t, "set", "--only", "codex")
+	_, err := backendsStderr(t, "set", "--only", "codex")
 	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("err = %v, want a refusal saying nothing was changed", err)
 	}
@@ -356,7 +357,7 @@ func TestAFailedReadIsRefusedEvenWhenTheFileIsReadableAgain(t *testing.T) {
 	path := filepath.Join(home, "backends.json")
 	prefstest.Write(t, path, `{"work_map_repos":["one"]}`)
 	busy := &fs.PathError{Op: "open", Path: path, Err: errors.New("used by another process")}
-	if _, err := keepInvalidPreferences(home, busy); !errors.Is(err, busy) {
+	if _, err := keepInvalidPreferences("set", home, busy); !errors.Is(err, busy) {
 		t.Fatalf("err = %v, want a refusal naming %v", err, busy)
 	}
 	if _, err := os.Stat(filepath.Join(home, "backends.unreadable.json")); !os.IsNotExist(err) {
@@ -383,7 +384,7 @@ func TestBackendsSetThatIsRefusedLeavesInvalidPreferencesAsTheyWere(t *testing.T
 					t.Fatal(err)
 				}
 			}
-			if _, err := backendsSetStderr(t, "set", "--only", tc.only); err == nil {
+			if _, err := backendsStderr(t, "set", "--only", tc.only); err == nil {
 				t.Fatal("set was not refused")
 			}
 			if data, err := os.ReadFile(path); err != nil || string(data) != "{broken" {
@@ -402,12 +403,120 @@ func TestBackendsSetThatFailsToSaveDoesNotSayTheSettingsWereReplaced(t *testing.
 	prefstest.OrgPath(t)
 	path := filepath.Join(home, "backends.json")
 	prefstest.Write(t, path, "{broken")
-	stderr, err := backendsSetStderr(t, "set", "--only", "claude", "--default", "codex")
+	stderr, err := backendsStderr(t, "set", "--only", "claude", "--default", "codex")
 	if err == nil || strings.Contains(stderr, "not carried over") {
 		t.Fatalf("err = %v, stderr %q; want a refusal and no notice", err, stderr)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "{broken" {
 		t.Fatalf("preferences are now %q, %v", data, err)
+	}
+}
+
+func TestBackendsResetKeepsTheTextOfInvalidPreferences(t *testing.T) {
+	for _, tc := range []struct{ name, old string }{
+		{"not JSON", `{"work_map_repos":["one"],"plugins":{"install":"off"},}`},
+		{"a value that is not allowed", `{"work_map_repos":["one"],"billing":"bogus"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HRN_HOME", home)
+			prefstest.OrgPath(t)
+			path, kept := filepath.Join(home, "backends.json"), filepath.Join(home, "backends.unreadable.json")
+			prefstest.Write(t, path, tc.old)
+			stderr, err := backendsStderr(t, "reset")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("the invalid file is still there: %v", err)
+			}
+			if data, err := os.ReadFile(kept); err != nil || string(data) != tc.old {
+				t.Fatalf("kept %q, %v; want the old text %q", data, err, tc.old)
+			}
+			if !strings.Contains(stderr, kept) || !strings.Contains(stderr, "not carried over") {
+				t.Fatalf("stderr %q does not say where the old settings are", stderr)
+			}
+			// With no file left there is nothing to keep, and the copy stays.
+			if stderr, err := backendsStderr(t, "reset"); err != nil || strings.Contains(stderr, kept) {
+				t.Fatalf("second reset: stderr %q, %v", stderr, err)
+			}
+			if data, err := os.ReadFile(kept); err != nil || string(data) != tc.old {
+				t.Fatalf("after a second reset kept %q, %v; want the old text %q", data, err, tc.old)
+			}
+		})
+	}
+}
+
+func TestBackendsResetRemovesNothingWhenThePreferencesCannotBeRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	prefstest.OrgPath(t)
+	path := filepath.Join(home, "backends.json")
+	// An empty folder in the file's place cannot be read but can be removed.
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := backendsStderr(t, "reset")
+	if err == nil || !strings.Contains(err.Error(), "backends reset: ") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("err = %v, want a refusal by reset saying nothing was changed", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("reset removed what it could not read: %v", err)
+	}
+	if strings.Contains(stderr, "not carried over") {
+		t.Errorf("a refused reset says the settings were replaced: %q", stderr)
+	}
+}
+
+func TestBackendsResetLeavesInvalidPreferencesItCannotKeep(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	prefstest.OrgPath(t)
+	path := filepath.Join(home, "backends.json")
+	prefstest.Write(t, path, "{broken")
+	if err := os.Mkdir(filepath.Join(home, "backends.unreadable.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backendsStderr(t, "reset"); err == nil {
+		t.Error("reset was not refused")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "{broken" {
+		t.Errorf("preferences are now %q, %v", data, err)
+	}
+}
+
+func TestBackendsResetThatFailsToRemoveDoesNotSayTheSettingsWereReplaced(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	prefstest.OrgPath(t)
+	path, kept := filepath.Join(home, "backends.json"), filepath.Join(home, "backends.unreadable.json")
+	prefstest.Write(t, path, "{broken")
+	if runtime.GOOS == "windows" {
+		// Windows refuses to remove a file that is open.
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+	} else {
+		if os.Geteuid() == 0 {
+			t.Skip("root may remove files from a read-only folder")
+		}
+		// A read-only folder still lets an existing copy be written over.
+		prefstest.Write(t, kept, "")
+		if err := os.Chmod(home, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(home, 0o700)
+	}
+	stderr, err := backendsStderr(t, "reset")
+	if err == nil || strings.Contains(stderr, "not carried over") {
+		t.Errorf("err = %v, stderr %q; want a failure and no notice", err, stderr)
+	}
+	for _, name := range []string{path, kept} {
+		if data, err := os.ReadFile(name); err != nil || string(data) != "{broken" {
+			t.Errorf("%s holds %q, %v; want the old text", filepath.Base(name), data, err)
+		}
 	}
 }
 

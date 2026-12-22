@@ -688,23 +688,28 @@ func cliBackendLayers(stderr io.Writer) (resolve.Layers, error) {
 	return layers, err
 }
 
-// keepInvalidPreferences copies a file that reads but does not load, so a save over it loses nothing.
-func keepInvalidPreferences(home string, loadErr error) (kept string, err error) {
-	const refused = "backends set: the saved preferences could not be read, so nothing was changed: %w"
+// keepInvalidPreferences copies a file that reads but does not load, so replacing it loses nothing.
+func keepInvalidPreferences(action, home string, loadErr error) (kept string, err error) {
 	// A failed read may pass, and the file may hold valid settings.
 	var read *os.PathError
 	if errors.As(loadErr, &read) {
-		return "", fmt.Errorf(refused, loadErr)
+		return "", fmt.Errorf("backends %s: the saved preferences could not be read, so nothing was changed: %w", action, loadErr)
 	}
 	data, err := prefs.Raw(home)
 	if err != nil {
-		return "", fmt.Errorf(refused, err)
+		return "", fmt.Errorf("backends %s: the saved preferences could not be read, so nothing was changed: %w", action, err)
 	}
 	kept = filepath.Join(home, "backends.unreadable.json")
 	if err := os.WriteFile(kept, data, 0o600); err != nil {
-		return "", fmt.Errorf("backends set: the saved preferences are not valid and could not be kept, so nothing was changed: %w", err)
+		return "", fmt.Errorf("backends %s: the saved preferences are not valid and could not be kept, so nothing was changed: %w", action, err)
 	}
 	return kept, nil
+}
+
+func noteKeptPreferences(kept string, loadErr error) {
+	if kept != "" {
+		fmt.Fprintf(os.Stderr, "hrn: %v; the old text is kept in %s, and the work map and plugin settings in it are not carried over\n", loadErr, kept)
+	}
 }
 
 func cmdBackends(args []string) error {
@@ -815,25 +820,31 @@ func cmdBackends(args []string) error {
 			}
 			kept := ""
 			if loadErr != nil {
-				if kept, err = keepInvalidPreferences(runlog.Home(), loadErr); err != nil {
+				if kept, err = keepInvalidPreferences("set", runlog.Home(), loadErr); err != nil {
 					return err
 				}
 			}
 			if err := org.SaveUser(runlog.Home(), p); err != nil {
 				return err
 			}
-			if kept != "" {
-				fmt.Fprintf(os.Stderr, "hrn: %v; the old text is kept in %s, and the work map and plugin settings in it are not carried over\n", loadErr, kept)
-			}
+			noteKeptPreferences(kept, loadErr)
 		case "reset":
 			if len(args) != 1 {
 				return errors.New("usage: hrn backends reset")
 			}
-			p, err := prefs.LoadForReset(runlog.Home())
-			if err != nil || (len(p.WorkMapRepos) == 0 && p.WorkMapGitHub == nil && p.WorkMapSessions == nil && p.Plugins == nil) {
+			p, loadErr := prefs.LoadForReset(runlog.Home())
+			if loadErr != nil || (len(p.WorkMapRepos) == 0 && p.WorkMapGitHub == nil && p.WorkMapSessions == nil && p.Plugins == nil) {
+				kept := ""
+				if loadErr != nil {
+					var err error
+					if kept, err = keepInvalidPreferences("reset", runlog.Home(), loadErr); err != nil {
+						return err
+					}
+				}
 				if err := os.Remove(filepath.Join(runlog.Home(), "backends.json")); err != nil && !os.IsNotExist(err) {
 					return err
 				}
+				noteKeptPreferences(kept, loadErr)
 			} else {
 				p.EnabledNames = nil
 				p.DefaultName = ""
