@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1054, the `fix-test` check runs on `pull_request` (PR #1126). GitHub blocks
+  `pull_request_target` on public repositories by default since 2026-12-02, so every run since
+  2026-12-04 ended before a job started. The job checks out main, so the checker still does not come
+  from the pull request, but the workflow file now does: an edit to it needs a reviewer's eye. The
+  alternative, an Actions policy that allows the old event, would opt out of GitHub's protection for a
+  check that needs only read access. The checker, run over the 71 pull requests merged from 2026-12-02
+  on, fails none. Creating the `no-repro` label is still a maintainer's step.
 - 2026-12-22: #1118, `hrn backends reset` and the watch page's save got the rule of #1112 (PR #1122):
   a read error refuses and changes nothing, and a file that reads but does not load has its text
   kept as `backends.unreadable.json`. `reset` used to delete the file on any failed load. The watch
