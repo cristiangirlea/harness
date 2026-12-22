@@ -25,7 +25,7 @@ type Options struct {
 	Source   Source
 	DryRun   bool
 	Rollback bool
-	// RestartMCP also restarts the shared (--http) MCP servers that run no call.
+	// RestartMCP also restarts the shared (--http) MCP servers once they run no call.
 	RestartMCP bool
 
 	Running   string   // the executable to start the target list from (default: os.Executable)

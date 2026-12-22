@@ -396,12 +396,14 @@ host restarts them", with pid, parent and start time. One on stdio is never stop
 - While the server is busy, hrn asks again every 2 seconds for up to 30 minutes and restarts it
   when the calls have ended. `--mcp-wait DURATION` sets the time, and 0 gives up at once. The new
   build is installed before the wait. Ctrl+C or the time running out leaves the server on the old
-  build; the same command later tries again.
+  build; the same command later tries again. Run it from a terminal: inside a call of that same
+  server it would wait for itself, so it is refused.
 - If the process that started the server still runs, it is taken for a supervisor and gets 90
   seconds to start the server again. If that process is gone, or nothing answers by then, hrn
   starts the server itself with the same arguments, detached, its output going to `mcp-<port>.log`
-  under `HRN_HOME`. That server gets the environment of `hrn update`, so set `HRN_HOME` and the
-  like as they were. A supervisor that takes longer finds the port in use. The server exits with
+  under `HRN_HOME`. On Linux and macOS a server whose starter has gone belongs to a system process
+  that always runs, so it gets the 90 seconds too. The server started here gets the environment of
+  `hrn update`, so set `HRN_HOME` and the like as they were. A supervisor that takes longer finds the port in use. The server exits with
   code 0, so a supervisor must restart it after a clean exit too (`Restart=always` in systemd, not
   `on-failure`), and best at once: one that takes the exit for a crash backs off first.
 - Only servers of the user running the update are restarted. An elevated `hrn update` on Windows

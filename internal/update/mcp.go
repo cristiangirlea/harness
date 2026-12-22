@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,7 +173,6 @@ func (s sharedServer) fixed() string {
 func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process, hrn []string, done, current map[string]bool) (failed int) {
 	var listed []Process
 	offer := false
-	deadline := time.Now().Add(o.MCP.Idle)
 	for _, p := range procs {
 		target, aside := mcpTarget(p.Exe, hrn)
 		if current[target] && !aside && !startedBefore(p, target) {
@@ -202,15 +202,20 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 			continue
 		}
 		if o.DryRun {
-			fmt.Fprintf(out, "would restart mcp server (pid %d) on %s if no call is running\n", p.PID, s.addr)
+			when := "if no call is running"
+			if o.MCP.Idle > 0 {
+				when = fmt.Sprintf("once no call is running, waiting up to %s", o.MCP.Idle)
+			}
+			fmt.Fprintf(out, "would restart mcp server (pid %d) on %s %s\n", p.PID, s.addr, when)
 			continue
 		}
-		if err := o.stopWhenIdle(ctx, out, p, s, deadline); err != nil {
+		supervised, err := o.stopWhenIdle(ctx, out, p, s)
+		if err != nil {
 			left(err.Error())
 			continue
 		}
 		var wait time.Duration
-		if now, err := o.Lister.Processes(); err != nil || parentRuns(p, now) {
+		if supervised {
 			wait = o.MCP.Wait
 			fmt.Fprintf(out, "mcp server (pid %d) stopped; waiting up to %s for its supervisor to start it again\n", p.PID, wait)
 		} else {
@@ -242,38 +247,73 @@ func startedBefore(p Process, target string) bool {
 }
 
 // stopWhenIdle asks again until the running calls have ended; the server decides, so none is cut off.
-func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s sharedServer, deadline time.Time) error {
-	for asked := 0; ; asked++ {
+// It asks only while p itself is listed, as another server may hold the address by then, and says
+// whether what started p was last seen running, since a wrapper can end together with it.
+func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s sharedServer) (supervised bool, err error) {
+	deadline := time.Now().Add(o.MCP.Idle)
+	supervised = true
+	for waiting := false; ; {
+		if procs, lerr := o.Lister.Processes(); lerr == nil {
+			i := slices.IndexFunc(procs, p.same)
+			if i < 0 {
+				return supervised, nil
+			}
+			if runsInside(os.Getpid(), p.PID, procs) {
+				return supervised, errors.New("this update runs inside one of its calls; run it from a terminal")
+			}
+			supervised = parentRuns(procs[i], procs)
+		}
 		err := o.MCP.Stop(ctx, s.addr, s.tokenFile)
-		if ctx.Err() != nil && err != nil {
-			return errors.New("no longer waiting for running calls")
+		if err == nil {
+			return supervised, nil
+		}
+		if ctx.Err() != nil {
+			return supervised, errors.New("no longer waiting for running calls")
 		}
 		var busy *BusyError
-		if !errors.As(err, &busy) {
-			if err != nil && o.gone(p) {
-				return nil
+		var lost *url.Error
+		// A busy machine can lose one answer; the server's own answers other than busy are final.
+		if !errors.As(err, &busy) && !(waiting && errors.As(err, &lost)) || o.MCP.Idle == 0 {
+			if procs, lerr := o.Lister.Processes(); lerr == nil && !slices.ContainsFunc(procs, p.same) {
+				return supervised, nil
 			}
-			return err
-		}
-		if o.MCP.Idle == 0 {
-			return err
+			return supervised, err
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
+			return supervised, fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
 		}
-		if asked == 0 {
+		if !waiting {
+			waiting = true
 			fmt.Fprintf(out, "mcp server (pid %d) is busy: %v; waiting up to %s, Ctrl+C leaves it on the old build\n", p.PID, err, o.MCP.Idle)
 		}
 		select {
 		case <-ctx.Done():
+			return supervised, errors.New("no longer waiting for running calls")
 		case <-time.After(o.MCP.Every):
 		}
 	}
 }
 
-func (o *Options) gone(p Process) bool {
-	procs, err := o.Lister.Processes()
-	return err == nil && !slices.ContainsFunc(procs, func(q Process) bool { return q.PID == p.PID })
+// same tells p from another program that got its id during a long wait.
+func (p Process) same(q Process) bool { return q.PID == p.PID && slices.Equal(q.Args, p.Args) }
+
+// runsInside says that pid was started, through any number of processes, by of.
+func runsInside(pid, of int, procs []Process) bool {
+	byID := map[int]Process{}
+	for _, p := range procs {
+		byID[p.PID] = p
+	}
+	for range procs {
+		p, ok := byID[pid]
+		if !ok || !parentRuns(p, procs) {
+			return false
+		}
+		if p.PPID == of {
+			return true
+		}
+		pid = p.PPID
+	}
+	return false
 }
 
 // parentRuns says that what started p is still there; a younger process only took over its id.
@@ -287,7 +327,7 @@ func parentRuns(p Process, procs []Process) bool {
 func (o *Options) startMCP(ctx context.Context, p Process, addr, target string, hrn []string, wait time.Duration) (how string, err error) {
 	gone, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := waitGone(gone, o.Lister, p.PID); err != nil {
+	if err := waitGone(gone, o.Lister, p.PID, p.same); err != nil {
 		return "", err
 	}
 	if o.awaitMCP(ctx, addr, wait) {
