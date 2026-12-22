@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `hrn version` and `hrn backends` say when a newer release exists, at a terminal only. They ask GitHub
+  at most once a day; `HRN_NO_UPDATE_CHECK=1` turns it off
+  ([commands](docs/commands.md#a-newer-release)).
+- `hrn update --restart-mcp` also restarts a shared `hrn mcp --http` server on the new build when no call
+  is running on it. A server of v0.4.0 or earlier has to be restarted by hand once
+  ([commands](docs/commands.md#hrn-update)).
+
 ### Fixed
 
 - `hrn backends set` no longer drops the work map and plugin settings without a word when the saved
