@@ -31,7 +31,7 @@ func WatchesOf(procs []Process, targets []string) []Watch {
 	return out
 }
 
-// MCPServersOf lists target MCP processes; only their hosts should restart them.
+// MCPServersOf lists the MCP servers running from one of targets, or from a copy of it renamed aside.
 func MCPServersOf(procs []Process, targets []string) []Process {
 	var out []Process
 	for _, p := range procs {

@@ -252,6 +252,7 @@ func TestMCPTargetTakesOnlyAnUpdatesOwnBackups(t *testing.T) {
 	for name, want := range map[string]bool{
 		exe("hrn-a0e5d2f12345-20261015-0907.prev"):       true,
 		exe("hrn-a0e5d2f12345-20261015-0907.rolledback"): true,
+		"hrn.exe~":          true, // go install moves a running binary there
 		exe("hrn-search"):   false,
 		exe("other-1.prev"): false,
 	} {

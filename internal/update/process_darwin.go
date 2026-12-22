@@ -12,7 +12,7 @@ import (
 
 // macOS has no standard-library process enumeration, so use ps.
 func systemProcesses() ([]Process, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,uid=,lstart=,command=").Output()
+	out, err := exec.Command("ps", "-axwwo", "pid=,ppid=,uid=,lstart=,command=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}

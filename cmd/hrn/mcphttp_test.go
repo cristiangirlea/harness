@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/hrnmcp"
+	"github.com/cristiangirlea/harness/internal/mcp"
 	"github.com/cristiangirlea/harness/internal/update"
 )
 
@@ -182,5 +183,73 @@ func TestMCPHTTPExitsCleanlyWhenAskedToStop(t *testing.T) {
 	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 		c.Close()
 		t.Error("the port still answers")
+	}
+}
+
+func TestAnUpdateCannotStopAServerWithARunningCall(t *testing.T) {
+	token := strings.Repeat("c", 40)
+	ln, err := listenLoopback("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, file := ln.Addr().String(), writeTokenFile(t, token)
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := mcp.NewServer(mcp.Implementation{Name: "slow", Version: "1"}, "")
+	srv.AddTool(mcp.Tool{Name: "hold", Handler: func(context.Context, mcp.Call) (mcp.CallResult, error) {
+		close(started)
+		<-release
+		return mcp.CallResult{Content: []mcp.Content{mcp.TextContent("finished")}}, nil
+	}})
+	served := make(chan error, 1)
+	go func() { served <- serveMCPHTTP(context.Background(), srv, ln, token, "w") }()
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	post := func(session, body string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, "http://"+addr+mcp.HTTPPath, strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/json")
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		return client.Do(req)
+	}
+	resp, err := post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	answer := make(chan string, 1)
+	go func() {
+		r, err := post(resp.Header.Get("Mcp-Session-Id"), `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hold"}}`)
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		answer <- string(b)
+	}()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the call did not start")
+	}
+	if err := update.StopMCP(context.Background(), addr, file); err == nil || err.Error() != "1 call is running" {
+		t.Errorf("a busy server: %v", err)
+	}
+	close(release)
+	if got := <-answer; !strings.Contains(got, "finished") {
+		t.Errorf("the running call was cut: %s", got)
+	}
+	for deadline := time.Now().Add(10 * time.Second); update.StopMCP(context.Background(), addr, file) != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("an idle server refuses to stop")
+		}
+	}
+	if err := <-served; err != nil {
+		t.Errorf("ended with %v", err)
 	}
 }

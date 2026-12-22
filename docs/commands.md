@@ -398,7 +398,8 @@ host restarts them", with pid, parent and start time. One on stdio is never stop
 - Only servers of the user running the update are restarted. An elevated `hrn update` on Windows
   starts the server elevated when no supervisor does, so run it from a normal shell.
 - `--dir`, `--token-file` and `--retrieval-profile` must be full paths; otherwise the server is
-  left running, since a relative path would mean another folder from here.
+  left running, since a relative path would mean another folder from here. On macOS a server with a
+  space in one of its paths is always left running, as `ps` does not show where an argument ends.
 - When every hrn is `already current`, it restarts only the servers started before the installed
   file was written.
 - Servers from v0.4.0 and earlier do not know the request: restart those by hand once.

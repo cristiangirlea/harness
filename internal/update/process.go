@@ -111,9 +111,10 @@ func fromTargets(procs []Process, targets []string, sub string) []Process {
 	return out
 }
 
-var asideRE = regexp.MustCompile(`^hrn-.+\.(prev|rolledback)(\.exe)?$`)
+// hrn.exe~ is where go install moves a binary that is running on Windows.
+var asideRE = regexp.MustCompile(`^(hrn-.+\.(prev|rolledback)(\.exe)?|hrn\.exe~)$`)
 
-// mcpTarget also knows a binary that an update renamed aside while it ran, as the system then reports the new name.
+// mcpTarget also knows a binary that was renamed aside while it ran, as the system then reports the new name.
 func mcpTarget(exe string, targets []string) (target string, aside bool) {
 	if t := targetOf(exe, targets); t != "" {
 		return t, false

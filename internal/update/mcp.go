@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,8 +39,13 @@ func (r *MCPRestarter) defaults() {
 
 // StopMCP asks the hrn mcp server on a loopback address to stop, which it refuses while a call runs.
 func StopMCP(ctx context.Context, addr, tokenFile string) error {
-	if !mcp.IsLoopbackHost(addr) {
-		return fmt.Errorf("%s is not a loopback address", addr)
+	// The port is checked too: in localhost:x@host, a URL reads host as the server.
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || !mcp.IsLoopbackHost(host) {
+		return fmt.Errorf("%q is not a loopback address", addr)
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return fmt.Errorf("%q is not a loopback address with a port", addr)
 	}
 	token, err := mcp.ReadTokenFile(tokenFile)
 	if err != nil {

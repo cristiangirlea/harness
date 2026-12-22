@@ -284,8 +284,10 @@ func TestStopMCPSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 	if err := StopMCP(context.Background(), addr, file+"-missing"); err == nil {
 		t.Error("no token file, no error")
 	}
-	if err := StopMCP(context.Background(), "198.51.100.7:8745", file); err == nil || !strings.Contains(err.Error(), "loopback") {
-		t.Errorf("another machine's address: %v; want a refusal before the token is sent", err)
+	for _, other := range []string{"198.51.100.7:8745", "localhost:x@example.invalid", "127.0.0.1:1@example.invalid", "127.0.0.1:80/x", "127.0.0.1:", "127.0.0.1", ":8745"} {
+		if err := StopMCP(context.Background(), other, file); err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Errorf("%s: %v; want a refusal before the token is sent", other, err)
+		}
 	}
 }
 
