@@ -2350,8 +2350,8 @@ func TestDiffDoesNotRunAgentDiffPrograms(t *testing.T) {
 func TestGateTimeoutIsPerTask(t *testing.T) {
 	dir := initRepo(t)
 	res, _ := run(t, Spec{
-		Dir: dir, Parallel: 2, Backend: "wb-ok", Gate: []string{"sleep 5"},
-		GateTimeout: agent.Duration(20 * time.Second),
+		Dir: dir, Parallel: 2, Backend: "wb-ok", Gate: []string{"sleep 120"},
+		GateTimeout: agent.Duration(time.Minute),
 		Tasks: []Task{
 			{ID: "quick", Prompt: "task", GateTimeout: agent.Duration(time.Second)},
 			{ID: "patient", Prompt: "task", Gate: []string{"exit 0"}},
@@ -2361,8 +2361,9 @@ func TestGateTimeoutIsPerTask(t *testing.T) {
 	if quick.Status == StatusPass || len(quick.Attempts) != 1 || len(quick.Attempts[0].Gates) != 1 {
 		t.Fatalf("quick = %+v", quick)
 	}
-	if g := quick.Attempts[0].Gates[0]; g.ExitCode == 0 || !strings.Contains(g.Output, "timed out after 1s") || g.Duration > 3*time.Second {
-		t.Errorf("gate = %+v, want it killed after the task's 1s, not the spec's 20s", g)
+	// A loaded machine can take seconds to start or end the shell, so only the spec's limit bounds the time.
+	if g := quick.Attempts[0].Gates[0]; g.ExitCode == 0 || !strings.Contains(g.Output, "timed out after 1s") || g.Duration >= time.Minute {
+		t.Errorf("gate = %+v, want it killed after the task's 1s, not the spec's 1m", g)
 	}
 	if g := quick.Attempts[0].Gates[0]; g.Killed != KilledTimeout || g.Timeout != agent.Duration(time.Second) {
 		t.Errorf("gate = %+v, want the record to say the task's 1s limit killed it", g)

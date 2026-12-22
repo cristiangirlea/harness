@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,34 @@ func TestFullCaptureKeepsExactlyTheCeilingAndDropsOneByteMore(t *testing.T) {
 		if dropped := extra > 0; b.fullDropped != dropped || (got == text) == dropped {
 			t.Fatalf("%d bytes: dropped=%v, whole=%v", len(text), b.fullDropped, got == text)
 		}
+	}
+}
+
+func TestATimeoutThatPassesBeforeTheStartIsATimeout(t *testing.T) {
+	_, argv := Shell()
+	// The start outlives the limit, as it does on a loaded machine.
+	slow := func(cmd *exec.Cmd) (*Tree, error) {
+		time.Sleep(100 * time.Millisecond)
+		return StartTree(cmd)
+	}
+	res, err := runArgv(context.Background(), t.TempDir(), argv("echo ran"), time.Millisecond, nil, false, slow)
+	if err != nil || !res.TimedOut || res.ExitCode != -1 {
+		t.Fatalf("res=%+v err=%v, want a timeout", res, err)
+	}
+	if !strings.Contains(res.Output, "had not started") || strings.Contains(res.Output, "ran") {
+		t.Errorf("output = %q, want it to say the command had not started", res.Output)
+	}
+}
+
+func TestAStartThatFailsAfterTheTimeoutIsStillAStartFailure(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-shell")
+	slow := func(cmd *exec.Cmd) (*Tree, error) {
+		time.Sleep(100 * time.Millisecond)
+		return StartTree(cmd)
+	}
+	res, err := runArgv(context.Background(), t.TempDir(), []string{missing}, time.Millisecond, nil, false, slow)
+	if err == nil || res.TimedOut {
+		t.Fatalf("res=%+v err=%v, want the missing program reported", res, err)
 	}
 }
 

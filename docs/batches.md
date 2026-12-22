@@ -367,7 +367,9 @@ interrupted, even one that could not start because of it), so every report of it
 `canceled` rather than `exited -1`. The watch page's badge keeps that short (`killed ·
 gate_timeout 15m0s`, the full text as its tooltip), and a retry is told the gate `was
 killed after 15m0s by gate_timeout` without the advice, which is the operator's, so it
-does not search the output for a failing test.
+does not search the output for a failing test. The time to start the gate's shell counts: a
+limit that passes before the shell has started kills the gate the same way, with
+`(the command had not started)` in its output.
 
 If the gate shell cannot start, the task fails with an infrastructure reason and
 does not use any remaining `retry` backends. This covers a process start error

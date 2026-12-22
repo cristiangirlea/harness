@@ -347,6 +347,45 @@ func TestGatedRunCommandMapsTheGatesTimeout(t *testing.T) {
 	}
 }
 
+func expiredContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestGatedRunCommandWhoseLimitPassesBeforeTheGateStartsIsRecordedAsNotRun(t *testing.T) {
+	ws, tl, log := gatedWorkspace(t)
+	text := recorded(tl.Run(expiredContext(t), ws, json.RawMessage(`{"command":"echo ran"}`)))
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("the gate ran: %v", err)
+	}
+	if got, ok := ReadGateResult(text); !ok || got.Decision != "not run" {
+		t.Errorf("ReadGateResult(%q) = %+v, %v; want a command the gate never saw as not run", text, got, ok)
+	}
+}
+
+func TestAnOperatorsGatedCommandWhoseLimitPassesBeforeTheGateStartsIsATimeout(t *testing.T) {
+	path := installFakeGate(t, "")
+	policy, done, err := WriteGatePolicy(true)
+	must(t, err)
+	t.Cleanup(done)
+	sum, err := GatePolicySum(policy)
+	must(t, err)
+	res, err := RunGated(expiredContext(t), path, policy, sum, t.TempDir(), "", "echo ran", time.Minute, nil)
+	if err != nil || !res.TimedOut || !res.NotStarted || res.ExitCode != -1 {
+		t.Fatalf("res=%+v err=%v, want a timeout that says nothing started", res, err)
+	}
+}
+
+func TestRunCommandWhoseLimitPassesBeforeTheShellStartsSaysSo(t *testing.T) {
+	ws, tl := setup(t)
+	text := recorded(tl["run_command"].Run(expiredContext(t), ws, json.RawMessage(`{"command":"echo ran"}`)))
+	if !strings.Contains(text, "had not started") || !strings.Contains(text, "[timed out after ") {
+		t.Errorf("result = %q, want a timeout that says the command had not started", text)
+	}
+}
+
 func TestGatedRunCommandKillsAGateThatOverstaysTheTimeout(t *testing.T) {
 	old := gateGrace
 	gateGrace = time.Second

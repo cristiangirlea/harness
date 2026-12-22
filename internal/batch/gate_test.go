@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/runlog"
 	"github.com/cristiangirlea/harness/internal/tools"
 )
@@ -448,6 +449,28 @@ func mainDecodeGateOutput(s string) string {
 		units = append(units, '\ufffd')
 	}
 	return string(utf16.Decode(units))
+}
+
+func TestGateWhoseLimitPassesBeforeItsShellStartsIsATimeout(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	// The limit runs while the environment is filtered, and this one takes longer than the limit.
+	env := slices.Repeat([]string{"HRN_TEST_PAD=1"}, 500_000)
+	g := runGate(context.Background(), t.TempDir(), "sleep 30", time.Millisecond, env, commandGate{})
+	if g.ExitCode != -1 || g.Killed != KilledTimeout || g.Timeout != agent.Duration(time.Millisecond) || g.InfrastructureError != "" ||
+		!strings.Contains(g.Output, "had not started") || !strings.Contains(g.Output, "timed out after 1ms") {
+		t.Fatalf("gate = %+v, want it recorded as killed by its limit", g)
+	}
+}
+
+func TestACanceledGateWhoseLimitPassedTooIsCanceled(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	fakeGate(t, tools.ShellResult{ExitCode: -1, TimedOut: true}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	g := runGate(ctx, t.TempDir(), "fake gate", time.Minute, nil, commandGate{})
+	if g.ExitCode != -1 || g.Killed != KilledCanceled || g.Timeout != 0 || g.InfrastructureError != "" {
+		t.Fatalf("gate = %+v, want it recorded as canceled", g)
+	}
 }
 
 func TestGateWaitErrorIsNotCalledAStartFailure(t *testing.T) {

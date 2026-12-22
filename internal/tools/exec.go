@@ -15,12 +15,14 @@ import (
 	"github.com/cristiangirlea/harness/internal/nowindow"
 )
 
-// ShellResult describes a started command.
+// ShellResult describes a started command, or one whose limit passed first (NotStarted).
 type ShellResult struct {
 	Output    string // combined stdout and stderr; head and tail are kept when long
 	OutputCut bool   // full capture exceeded its ceiling; Output is the existing cut
 	ExitCode  int    // -1 when the command was killed by timeout or cancellation
 	TimedOut  bool
+	// NotStarted says the limit passed before the process was created, so nothing ran.
+	NotStarted bool
 }
 
 // RunShell kills the whole tree on timeout or cancellation; only a start failure or ErrWait is an error.
@@ -64,6 +66,14 @@ func runArgv(ctx context.Context, dir string, parts []string, timeout time.Durat
 	// Descendants may hold pipes open.
 	cmd.WaitDelay = 5 * time.Second
 	tree, err := start(cmd)
+	// Start gives this error only before it creates the process, so the limit passed and nothing ran.
+	if errors.Is(err, context.DeadlineExceeded) {
+		// On Unix, Start looks at the limit before it looks for the program.
+		if _, missing := exec.LookPath(cmd.Path); missing != nil {
+			return ShellResult{}, missing
+		}
+		return ShellResult{Output: "(the command had not started)", ExitCode: -1, TimedOut: true, NotStarted: true}, nil
+	}
 	if err != nil {
 		return ShellResult{}, err
 	}
