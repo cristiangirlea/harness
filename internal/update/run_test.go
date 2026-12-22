@@ -584,3 +584,120 @@ func TestRunDoesNotTreatAnUnreadableModifiedTargetAsCurrent(t *testing.T) {
 		})
 	}
 }
+
+const mainLine = "hrn 0.2.0 (go1.26.4, v0.2.1-0.20261015090700-c2a7f4b34567)"
+
+// releaseOptions updates from a fake newest release, which is the site's candidate.
+func (s *site) releaseOptions(o Options) Options {
+	s.t.Helper()
+	binary, err := os.ReadFile(s.candidate)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	sum := sha256.Sum256(binary)
+	srv, _ := fakeGitHub(s.t, binary, fmt.Sprintf(sumsFixture, hex.EncodeToString(sum[:])))
+	o.Source = Source{Release: &ReleaseSource{API: srv.URL + "/repos/cristiangirlea/harness/releases/latest", Client: srv.Client(), GOOS: "windows", GOARCH: "amd64"}}
+	o.TempDir = s.t.TempDir()
+	return o
+}
+
+// fromMain makes the copies builds of main, newer than the release.
+func (s *site) fromMain(copies ...string) {
+	for _, c := range copies {
+		fakeHrn(s.t, c, "a build of main")
+		s.versionMap[c] = mainLine
+	}
+	s.version = fakeVersion(s.t, s.versionMap)
+}
+
+func TestRunNeverReplacesANewerBuildWithTheRelease(t *testing.T) {
+	s := newSite(t)
+	s.fromMain(s.a, s.b)
+	before := s.contents(s.a)
+	code, err := s.run(s.releaseOptions(s.options()))
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "installed: "+mainLine, "candidate: "+newLine,
+		"nothing to update: the installed build is newer than the newest release",
+		"hrn update --main takes the latest main, --ref v0.2.0 goes back to the release")
+	if s.contents(s.a) != before || len(names(t, filepath.Dir(s.a))) != 1 || len(s.starter.stopped) != 0 {
+		t.Errorf("changed something:\n%s", s.out.String())
+	}
+}
+
+func TestRunUpdatesOnlyTheOlderCopies(t *testing.T) {
+	s := newSite(t)
+	s.fromMain(s.a)
+	before := s.contents(s.a)
+	code, err := s.run(s.releaseOptions(s.options()))
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "  "+s.a+" is newer than the release, left alone", "updated "+s.b, "--ref v0.2.0 goes back")
+	if s.contents(s.a) != before || s.contents(s.b) != s.contents(s.candidate) {
+		t.Error("want the newer copy kept and the older one updated")
+	}
+	if len(s.starter.stopped) != 0 {
+		t.Errorf("stopped %v; the watch runs the newer copy", s.starter.stopped)
+	}
+}
+
+func TestRunGoesBackWhenTheSourceIsNamed(t *testing.T) {
+	for name, src := range map[string]func(*site) Source{
+		"file": func(s *site) Source { return Source{File: s.candidate} },
+		"ref":  func(*site) Source { return Source{Ref: "v0.2.0"} },
+	} {
+		s := newSite(t)
+		s.fromMain(s.a, s.b)
+		o := s.options()
+		o.Source, o.TempDir = src(s), t.TempDir()
+		o.Build = func(_ context.Context, _, dir string) (string, error) {
+			path := filepath.Join(dir, exe("hrn"))
+			fakeHrn(t, path, "new build")
+			return path, nil
+		}
+		code, err := s.run(o)
+		if err != nil || code != 0 || s.contents(s.a) != s.contents(s.candidate) {
+			t.Errorf("--%s: code %d, err %v; want the named build installed\n%s", name, code, err, s.out.String())
+		}
+	}
+}
+
+func TestRunNamesTheNewerCopyWhenAnotherIsTheRelease(t *testing.T) {
+	s := newSite(t)
+	fakeHrn(t, s.a, "the release")
+	s.versionMap[s.a] = newLine
+	s.fromMain(s.b)
+	code, err := s.run(s.releaseOptions(s.options()))
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "nothing to update: every copy is the newest release or newer", "  "+s.b+" is newer than the release, left alone")
+	if strings.Contains(s.out.String(), "the installed build is newer") {
+		t.Errorf("calls the release newer than itself:\n%s", s.out.String())
+	}
+	for _, c := range []string{s.a, s.b} {
+		if len(names(t, filepath.Dir(c))) != 1 {
+			t.Errorf("made a backup beside %s", c)
+		}
+	}
+}
+
+func TestDryRunPlansOnlyTheOlderCopyAndEndsWithTheHint(t *testing.T) {
+	s := newSite(t)
+	s.fromMain(s.a)
+	o := s.releaseOptions(s.options())
+	o.DryRun = true
+	if code, err := s.run(o); err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "would rename "+s.b)
+	if strings.Contains(s.out.String(), "would rename "+s.a) {
+		t.Errorf("plans to replace the newer copy:\n%s", s.out.String())
+	}
+	lines := strings.Split(strings.TrimSpace(s.out.String()), "\n")
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "hrn update --main takes the latest main") {
+		t.Errorf("ends with %q; want the ways to another build", last)
+	}
+}

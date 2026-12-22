@@ -91,7 +91,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	}
 
 	failed := 0
-	done, current := map[string]bool{}, map[string]bool{}
+	done, current, newer := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	if o.Rollback {
 		for _, t := range hrn {
 			if o.DryRun {
@@ -129,10 +129,29 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 			if versions[t].Same(want) && (!want.Modified || sameBytes(candidate, t)) && !isSameFile(candidate, t) {
 				current[t] = true
 			}
+			// Going back needs a named source; the newest release is only ever a step forward.
+			if o.Source.File == "" && o.Source.Ref == "" && versions[t].NewerThan(want) {
+				current[t], newer[t] = true, true
+			}
+		}
+		if len(newer) > 0 {
+			defer fmt.Fprintf(out, "hrn update --main takes the latest main, --ref v%s goes back to the release\n", want.Release)
 		}
 		if len(current) == len(hrn) {
-			fmt.Fprintln(out, "already current")
+			switch len(newer) {
+			case 0:
+				fmt.Fprintln(out, "already current")
+			case len(hrn):
+				fmt.Fprintln(out, "nothing to update: the installed build is newer than the newest release")
+			default:
+				fmt.Fprintln(out, "nothing to update: every copy is the newest release or newer")
+			}
 			if !o.RestartMCP {
+				for _, t := range hrn {
+					if newer[t] {
+						fmt.Fprintf(out, "  %s is newer than the release, left alone\n", t)
+					}
+				}
 				return 0, nil
 			}
 		}
@@ -145,6 +164,10 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		}
 		for _, t := range hrn {
 			old := versions[t]
+			if newer[t] {
+				fmt.Fprintf(out, "  %s is newer than the release, left alone\n", t)
+				continue
+			}
 			if current[t] {
 				fmt.Fprintf(out, "  %s already current\n", t)
 				continue

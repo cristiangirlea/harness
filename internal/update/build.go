@@ -17,7 +17,7 @@ import (
 const Module = "github.com/cristiangirlea/harness/cmd/hrn"
 
 // ErrNoGo is the error when --ref is asked for without a Go toolchain.
-var ErrNoGo = errors.New("hrn update --ref needs Go on PATH; use a release instead")
+var ErrNoGo = errors.New("hrn update --ref needs Go on PATH; install a downloaded release with --file instead")
 
 // Builder runs go install using PATH unless its hooks are supplied.
 type Builder struct {
