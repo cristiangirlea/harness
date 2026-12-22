@@ -106,7 +106,16 @@ func oracleGenerated(clean string, lines []string, i int) bool {
 					clear = false
 				}
 			}
-			if original[j] == lines[i-1] && clear && (end == len(original) || end == len(original)-1 && original[end] == "" || end < len(original) && (logLine.MatchString(original[end]) || i+1 < len(lines) && original[end] == lines[i+1])) {
+			kept := original[j] == lines[i-1]
+			// The last kept line may be shown as a fold; only the end of a run of that length counts.
+			if m := repeats.FindStringSubmatch(lines[i-1]); m != nil && i > 1 && original[j+1] != original[j] {
+				run := 0
+				for k := j; k >= 0 && original[k] == lines[i-2]; k-- {
+					run++
+				}
+				kept = kept || strconv.Itoa(run) == m[1]
+			}
+			if kept && clear && (end == len(original) || end == len(original)-1 && original[end] == "" || end < len(original) && (logLine.MatchString(original[end]) || i+1 < len(lines) && original[end] == lines[i+1])) {
 				return true
 			}
 		}
@@ -478,6 +487,11 @@ func TestLostFact(t *testing.T) {
 		{"passing diagnostic may be omitted", "=== RUN   TestA\n    detail\n--- PASS: TestA\n", "--- PASS: TestA\n", false},
 		{"quoted path outside JSON", `path /tmp/a"suffix`, `path /tmp/a"other`, true},
 		{"quoted path in JSON", `[{"path": "/tmp/a", "next": "x"}]`, "json: array of 1 items\nsample: {\"path\":\"/tmp/a\",\"next\":\"x\"}", false},
+		{"trace count after a folded run", "ERROR\n\n\n\nend", "ERROR\n\n[repeated 3 times]\n[... 1 more trace lines]", false},
+		{"trace count after a folded run, too high", "ERROR\n\n\n\nend", "ERROR\n\n[repeated 3 times]\n[... 2 more trace lines]", true},
+		{"trace count that reaches into the folded run", "ERROR\n\n\n\nend", "ERROR\n\n[repeated 3 times]\n[... 3 more trace lines]", true},
+		{"trace count that starts inside a longer run of the folded line", "ERROR\n\n\n\na\n\n\n\n\nb", "ERROR\n\n[repeated 3 times]\n[... 2 more trace lines]", true},
+		{"trace count taken from another run of the folded line", "ERROR\n\n\n\na\n\nb\nc", "ERROR\n\n[repeated 3 times]\n[... 2 more trace lines]", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := lostFact(tc.original, tc.summary); (got != "") != tc.wantLost {
