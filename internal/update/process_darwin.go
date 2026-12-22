@@ -4,13 +4,15 @@ package update
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
 // macOS has no standard-library process enumeration, so use ps.
 func systemProcesses() ([]Process, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,lstart=,command=").Output()
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,uid=,lstart=,command=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
@@ -19,5 +21,7 @@ func systemProcesses() ([]Process, error) {
 
 // processLogs cannot see another process's open files here.
 func processLogs(int) (string, string) { return "", "" }
+
+func currentOwner() string { return strconv.Itoa(os.Geteuid()) }
 
 func detach(attr *syscall.SysProcAttr) { attr.Setsid = true }

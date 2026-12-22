@@ -83,8 +83,9 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	// Renaming changes process paths, so capture them first.
 	var watches []Watch
 	var mcps []Process
-	if procs, err := o.Lister.Processes(); err != nil {
-		fmt.Fprintf(out, "could not list processes: %v; restart hrn watch by hand\n", err)
+	procs, listErr := o.Lister.Processes()
+	if listErr != nil {
+		fmt.Fprintf(out, "could not list processes: %v; restart hrn watch by hand\n", listErr)
 	} else {
 		watches, mcps = WatchesOf(procs, hrn), MCPServersOf(procs, hrn)
 	}
@@ -190,6 +191,10 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 			continue
 		}
 		fmt.Fprintf(out, "watch restarted on %s (pid %d, log %s)\n", w.Addr, pid, log)
+	}
+	if listErr != nil && o.RestartMCP {
+		fmt.Fprintln(out, "no mcp server was restarted: the processes could not be listed")
+		failed++
 	}
 	failed += o.mcpServers(ctx, out, mcps, hrn, done, current)
 	if o.DryRun {

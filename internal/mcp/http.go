@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +68,19 @@ type httpSession struct {
 	used     time.Time
 	ended    bool
 	inflight map[string]context.CancelFunc
+}
+
+// ReadTokenFile takes the file's one line; a trailing line break is allowed, inner space is not.
+func ReadTokenFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("--token-file: %w", err)
+	}
+	token := strings.TrimRight(string(data), "\r\n")
+	if len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+		return "", errors.New("--token-file must hold one token of at least 32 visible ASCII characters")
+	}
+	return token, nil
 }
 
 // NewHTTPHandler refuses an empty token: the server runs tools for whoever reaches it.

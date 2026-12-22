@@ -14,4 +14,6 @@ func systemProcesses() ([]Process, error) {
 
 func processLogs(int) (string, string) { return "", "" }
 
+func currentOwner() string { return "" }
+
 func detach(attr *syscall.SysProcAttr) { attr.Setsid = true }

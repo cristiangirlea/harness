@@ -41,15 +41,15 @@ func StopMCP(ctx context.Context, addr, tokenFile string) error {
 	if !mcp.IsLoopbackHost(addr) {
 		return fmt.Errorf("%s is not a loopback address", addr)
 	}
-	token, err := os.ReadFile(tokenFile)
+	token, err := mcp.ReadTokenFile(tokenFile)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+mcp.HTTPStopPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+dialAddr(addr)+mcp.HTTPStopPath, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimRight(string(token), "\r\n"))
+	req.Header.Set("Authorization", "Bearer "+token)
 	// The token may go to this address only, so no redirect is followed.
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -76,12 +76,21 @@ func StopMCP(ctx context.Context, addr, tokenFile string) error {
 	case http.StatusNotFound:
 		return errors.New("it is too old to say whether it is idle; restart it by hand this once")
 	}
-	return fmt.Errorf("it answered %s", resp.Status)
+	// Not resp.Status: its text is whatever holds the port, sent to a terminal.
+	return fmt.Errorf("it answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+}
+
+// dialAddr turns localhost into the address the server binds for it, as another program may hold ::1.
+func dialAddr(addr string) string {
+	if host, port, err := net.SplitHostPort(addr); err == nil && strings.EqualFold(host, "localhost") {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }
 
 func answers(ctx context.Context, addr string) bool {
 	d := net.Dialer{Timeout: time.Second}
-	c, err := d.DialContext(ctx, "tcp", addr)
+	c, err := d.DialContext(ctx, "tcp", dialAddr(addr))
 	if err != nil {
 		return false
 	}
@@ -106,11 +115,20 @@ func sharedServerOf(p Process) (sharedServer, bool) {
 	profile := fs.String("retrieval-profile", "", "")
 	fs.Bool("allow-dangerous-runs", false, "")
 	s.bad = fs.Parse(p.Args[1:])
+	if s.bad == nil && fs.NArg() > 0 {
+		// ps shows a path with a space as two arguments.
+		s.bad = fmt.Errorf("unexpected %q", fs.Arg(0))
+	}
 	s.paths = []string{*dir, s.tokenFile}
 	if *profile != "" {
 		s.paths = append(s.paths, *profile)
 	}
-	return s, s.addr != ""
+	shared := s.addr != ""
+	for _, a := range fs.Args() {
+		name, _, _ := strings.Cut(a, "=")
+		shared = shared || name == "--http" || name == "-http"
+	}
+	return s, shared
 }
 
 // fixed says why the server could not be started again from here, before anything is stopped.
@@ -131,8 +149,8 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 	var listed []Process
 	offer := false
 	for _, p := range procs {
-		target := targetOf(p.Exe, hrn)
-		if current[target] && !startedBefore(p, target) {
+		target, aside := mcpTarget(p.Exe, hrn)
+		if current[target] && !aside && !startedBefore(p, target) {
 			continue
 		}
 		s, shared := sharedServerOf(p)
@@ -144,6 +162,11 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 		left := func(why string) {
 			fmt.Fprintf(out, "mcp server (pid %d) left running on the old build: %s\n", p.PID, why)
 			failed++
+		}
+		// The arguments decide what starts and who holds its token, so another account's are not run here.
+		if p.Owner == "" || p.Owner != currentOwner() {
+			left("it does not belong to the user running the update")
+			continue
 		}
 		if !done[target] && !current[target] {
 			left(target + " was not replaced")

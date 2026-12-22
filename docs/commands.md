@@ -390,9 +390,13 @@ host restarts them", with pid, parent and start time. One on stdio is never stop
   running refuses and is left running, so no call is cut off; one that agrees takes no new call.
   Open sessions end, and their clients initialize again.
 - It then waits up to 30 seconds for a supervisor to start the server again. If nothing answers on
-  the address by then, it starts the server itself with the same arguments, its output going to
+  the address by then, it starts the server itself with the same arguments, detached, its output going to
   `mcp-<port>.log` under `HRN_HOME`. That server gets the environment of `hrn update`, so set
   `HRN_HOME` and the like as they were. A supervisor that takes longer than that finds the port in use.
+  The server exits with code 0, so a supervisor must restart it after a clean exit too
+  (`Restart=always` in systemd, not `on-failure`).
+- Only servers of the user running the update are restarted. An elevated `hrn update` on Windows
+  starts the server elevated when no supervisor does, so run it from a normal shell.
 - `--dir`, `--token-file` and `--retrieval-profile` must be full paths; otherwise the server is
   left running, since a relative path would mean another folder from here.
 - When every hrn is `already current`, it restarts only the servers started before the installed

@@ -44,14 +44,16 @@ func (n Notice) Line(ctx context.Context) string {
 		_ = json.Unmarshal(data, &c)
 	}
 	if age := n.Now().Sub(c.Checked); age < 0 || age >= noticeEvery {
-		ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
-		defer cancel()
-		if tag, err := n.Latest(ctx); err == nil {
-			c.Latest = tag
-		}
-		// A failure counts as asked, or every command would wait for it while offline.
+		// Written before asking: without it, a failure or a read-only folder would mean a request every time.
 		c.Checked = n.Now()
-		writeNotice(path, c)
+		if writeNotice(path, c) {
+			ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+			defer cancel()
+			if tag, err := n.Latest(ctx); err == nil {
+				c.Latest = tag
+				writeNotice(path, c)
+			}
+		}
 	}
 	if !newerRelease(c.Latest, n.Current) {
 		return ""
@@ -59,19 +61,21 @@ func (n Notice) Line(ctx context.Context) string {
 	return fmt.Sprintf("hrn %s is available (this is %s): run hrn update", c.Latest, n.Current)
 }
 
-func writeNotice(path string, c noticeCache) {
+func writeNotice(path string, c noticeCache) bool {
 	data, err := json.Marshal(c)
 	if err != nil || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
-		return
+		return false
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".update-check-*")
 	if err != nil {
-		return
+		return false
 	}
 	_, err = tmp.Write(data)
 	if cerr := tmp.Close(); err != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
 		os.Remove(tmp.Name())
+		return false
 	}
+	return true
 }
 
 var releaseRE = regexp.MustCompile(`^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$`)

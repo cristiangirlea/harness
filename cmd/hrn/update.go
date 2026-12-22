@@ -40,7 +40,15 @@ func releaseNotice() update.Notice {
 	return update.Notice{Home: runlog.Home(), Current: agent.Version}
 }
 
-func atTerminal() bool { return isTerminal(os.Stdout) && isTerminal(os.Stderr) }
+// atTerminal is stricter than isTerminal, which also takes the null device.
+func atTerminal(files ...*os.File) bool {
+	for _, f := range files {
+		if !isConsole(f) {
+			return false
+		}
+	}
+	return true
+}
 
 // GITHUB_TOKEN may authenticate API requests but must never reach printed output.
 func updateOptions(args []string) (update.Options, error) {

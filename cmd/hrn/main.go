@@ -250,7 +250,7 @@ func main() {
 	case "backends":
 		err = cmdBackends(os.Args[2:])
 		if err == nil && len(os.Args) == 2 {
-			noteNewRelease(os.Stderr, atTerminal(), releaseNotice())
+			noteNewRelease(os.Stderr, atTerminal(os.Stdout, os.Stderr), releaseNotice())
 		}
 	case "remote":
 		err = runRemote(os.Args[2:], os.Stdout)
@@ -299,7 +299,7 @@ func main() {
 	case "version", "--version", "-V":
 		info, _ := debug.ReadBuildInfo()
 		fmt.Println(versionLine(info))
-		noteNewRelease(os.Stderr, atTerminal(), releaseNotice())
+		noteNewRelease(os.Stderr, atTerminal(os.Stdout, os.Stderr), releaseNotice())
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -1180,7 +1180,7 @@ func cmdMCP(args []string) error {
 	var token string
 	if *httpAddr != "" {
 		var err error
-		if token, err = readMCPToken(*tokenFile); err != nil {
+		if token, err = mcp.ReadTokenFile(*tokenFile); err != nil {
 			return err
 		}
 	}

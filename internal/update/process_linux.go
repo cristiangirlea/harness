@@ -27,6 +27,11 @@ func systemProcesses() ([]Process, error) {
 		}
 		dir := filepath.Join("/proc", e.Name())
 		p := Process{PID: pid}
+		if info, err := os.Stat(dir); err == nil {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				p.Owner = strconv.FormatUint(uint64(st.Uid), 10)
+			}
+		}
 		if raw, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
 			parts := bytes.Split(bytes.TrimRight(raw, "\x00"), []byte{0})
 			if len(parts) > 0 && len(parts[0]) > 0 {
@@ -96,5 +101,7 @@ func processLogs(pid int) (stdout, stderr string) {
 	}
 	return file("1"), file("2")
 }
+
+func currentOwner() string { return strconv.Itoa(os.Geteuid()) }
 
 func detach(attr *syscall.SysProcAttr) { attr.Setsid = true }

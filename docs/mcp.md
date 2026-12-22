@@ -101,7 +101,8 @@ claude mcp add-json hrn '{"type":"http","url":"http://127.0.0.1:8745/mcp","heade
   or the least recently used one when every session has a call running; ending a session cancels
   its running calls.
 - `POST /stop` with the token asks the server to exit: 202 when no call is running, and 409 with
-  `{"running": N}`, changing nothing, when one is.
+  `{"running": N}`, changing nothing, when one is. It exits with code 0, so a supervisor must
+  start it again after a clean exit too.
   [`hrn update --restart-mcp`](commands.md#hrn-update) uses it to move the server to a new build.
 
 Tool results are limited to 128 KiB of encoded JSON. Larger results return a

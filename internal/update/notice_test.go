@@ -103,8 +103,8 @@ func TestNoticeSurvivesABrokenCache(t *testing.T) {
 
 func TestNoticeGivesUpOnASlowServer(t *testing.T) {
 	n := Notice{Home: t.TempDir(), Current: "0.4.0", Latest: func(ctx context.Context) (string, error) {
-		if _, ok := ctx.Deadline(); !ok {
-			t.Error("the check has no deadline")
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) > 2*time.Second {
+			t.Errorf("the check may take until %v; want at most 2 seconds", end)
 		}
 		return "", context.DeadlineExceeded
 	}}
@@ -138,4 +138,29 @@ func TestLatestTagSendsNoTokenItWasNotGivenAndRefusesForeignRedirects(t *testing
 	if tag, err := src.LatestTag(context.Background()); err == nil {
 		t.Errorf("a foreign redirect answered %q", tag)
 	}
+}
+
+func TestNoticeAsksNothingWhenItCannotRememberTheAnswer(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := Notice{Home: filepath.Join(file, "below"), Current: "0.4.0", Latest: func(context.Context) (string, error) {
+		t.Error("asked, and would ask again every time")
+		return "v0.5.0", nil
+	}}
+	if got := n.Line(context.Background()); got != "" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestNoticeRemembersAnInterruptedCheck(t *testing.T) {
+	home := t.TempDir()
+	n := Notice{Home: home, Current: "0.4.0", Latest: func(context.Context) (string, error) {
+		if _, err := os.Stat(filepath.Join(home, "update-check.json")); err != nil {
+			t.Errorf("nothing written before asking: %v", err)
+		}
+		return "", errors.New("interrupted")
+	}}
+	n.Line(context.Background())
 }

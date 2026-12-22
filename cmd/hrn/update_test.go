@@ -163,3 +163,19 @@ func TestReleaseNoticeIsForAPersonAtATerminal(t *testing.T) {
 		t.Errorf("switched off, it asked %d times and said %q", asked, out.String())
 	}
 }
+
+func TestTheNullDeviceIsNoTerminal(t *testing.T) {
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if atTerminal(null, null) || atTerminal(file, null) {
+		t.Error("output nobody reads counts as a terminal")
+	}
+}
