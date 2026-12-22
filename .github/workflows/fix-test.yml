@@ -1,7 +1,8 @@
 name: fix-test
 
 on:
-  pull_request_target:
+  # GitHub blocks pull_request_target on public repositories; this needs nothing but read access.
+  pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
 
 permissions:
@@ -15,6 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The checker comes from main; a pull request can still change this file, so review edits to it.
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
