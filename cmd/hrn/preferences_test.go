@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -278,6 +280,134 @@ func TestBackendsRecoversBrokenPreferences(t *testing.T) {
 				t.Fatalf("%+v %v", p, err)
 			}
 		})
+	}
+}
+
+// backendsSetStderr runs hrn backends with args and returns what it wrote to stderr.
+func backendsSetStderr(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old }()
+	_, runErr := captureStdout(t, func() error { return cmdBackends(args) })
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data), runErr
+}
+
+func TestBackendsSetKeepsTheTextOfInvalidPreferencesBesideTheNewFile(t *testing.T) {
+	for _, tc := range []struct{ name, old string }{
+		{"not JSON", `{"work_map_repos":["one","two"],"enabled":["claude"],}`},
+		{"a value that is not allowed", `{"work_map_repos":["one"],"billing":"bogus"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HRN_HOME", home)
+			prefstest.OrgPath(t)
+			kept := filepath.Join(home, "backends.unreadable.json")
+			prefstest.Write(t, filepath.Join(home, "backends.json"), tc.old)
+			stderr, err := backendsSetStderr(t, "set", "--only", "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p, err := prefs.Load(home); err != nil || len(p.EnabledNames) != 1 || p.EnabledNames[0] != "codex" {
+				t.Fatalf("saved %+v, %v", p, err)
+			}
+			if data, err := os.ReadFile(kept); err != nil || string(data) != tc.old {
+				t.Fatalf("kept %q, %v; want the old text %q", data, err, tc.old)
+			}
+			if !strings.Contains(stderr, kept) || !strings.Contains(stderr, "not carried over") {
+				t.Fatalf("stderr %q does not say where the old settings are", stderr)
+			}
+			// The file is valid now, so another set has nothing to keep and leaves the copy alone.
+			if stderr, err := backendsSetStderr(t, "set", "--only", "claude"); err != nil || strings.Contains(stderr, kept) {
+				t.Fatalf("second set: stderr %q, %v", stderr, err)
+			}
+			if data, err := os.ReadFile(kept); err != nil || string(data) != tc.old {
+				t.Fatalf("after a second set kept %q, %v; want the old text %q", data, err, tc.old)
+			}
+		})
+	}
+}
+
+func TestBackendsSetRefusesWhenThePreferencesCannotBeRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	prefstest.OrgPath(t)
+	// A folder in the file's place cannot be read on any system.
+	if err := os.MkdirAll(filepath.Join(home, "backends.json", "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := backendsSetStderr(t, "set", "--only", "codex")
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err = %v, want a refusal saying nothing was changed", err)
+	}
+}
+
+func TestAFailedReadIsRefusedEvenWhenTheFileIsReadableAgain(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "backends.json")
+	prefstest.Write(t, path, `{"work_map_repos":["one"]}`)
+	busy := &fs.PathError{Op: "open", Path: path, Err: errors.New("used by another process")}
+	if _, err := keepInvalidPreferences(home, busy); !errors.Is(err, busy) {
+		t.Fatalf("err = %v, want a refusal naming %v", err, busy)
+	}
+	if _, err := os.Stat(filepath.Join(home, "backends.unreadable.json")); !os.IsNotExist(err) {
+		t.Fatalf("a copy of a valid file was kept: %v", err)
+	}
+}
+
+func TestBackendsSetThatIsRefusedLeavesInvalidPreferencesAsTheyWere(t *testing.T) {
+	for _, tc := range []struct {
+		name, only string
+		blockCopy  bool
+	}{
+		{"unknown backend", "unknown", false},
+		{"the copy cannot be written", "codex", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HRN_HOME", home)
+			prefstest.OrgPath(t)
+			path, kept := filepath.Join(home, "backends.json"), filepath.Join(home, "backends.unreadable.json")
+			prefstest.Write(t, path, "{broken")
+			if tc.blockCopy {
+				if err := os.Mkdir(kept, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := backendsSetStderr(t, "set", "--only", tc.only); err == nil {
+				t.Fatal("set was not refused")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "{broken" {
+				t.Fatalf("preferences are now %q, %v", data, err)
+			}
+			if _, err := os.Stat(kept); !tc.blockCopy && !os.IsNotExist(err) {
+				t.Fatalf("a refused set kept a copy: %v", err)
+			}
+		})
+	}
+}
+
+func TestBackendsSetThatFailsToSaveDoesNotSayTheSettingsWereReplaced(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	prefstest.OrgPath(t)
+	path := filepath.Join(home, "backends.json")
+	prefstest.Write(t, path, "{broken")
+	stderr, err := backendsSetStderr(t, "set", "--only", "claude", "--default", "codex")
+	if err == nil || strings.Contains(stderr, "not carried over") {
+		t.Fatalf("err = %v, stderr %q; want a refusal and no notice", err, stderr)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "{broken" {
+		t.Fatalf("preferences are now %q, %v", data, err)
 	}
 }
 
