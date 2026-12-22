@@ -403,9 +403,10 @@ host restarts them", with pid, parent and start time. One on stdio is never stop
   starts the server itself with the same arguments, detached, its output going to `mcp-<port>.log`
   under `HRN_HOME`. On Linux and macOS a server whose starter has gone belongs to a system process
   that always runs, so it gets the 90 seconds too. The server started here gets the environment of
-  `hrn update`, so set `HRN_HOME` and the like as they were. A supervisor that takes longer finds the port in use. The server exits with
-  code 0, so a supervisor must restart it after a clean exit too (`Restart=always` in systemd, not
-  `on-failure`), and best at once: one that takes the exit for a crash backs off first.
+  `hrn update`, so set `HRN_HOME` and the like as they were. A supervisor that takes longer finds
+  the port in use. The server exits with code 0, so a supervisor must restart it after a clean
+  exit too (`Restart=always` in systemd, not `on-failure`), and best at once: one that takes the
+  exit for a crash backs off first.
 - Only servers of the user running the update are restarted. An elevated `hrn update` on Windows
   starts the server elevated when no supervisor does, so run it from a normal shell.
 - `--dir`, `--token-file` and `--retrieval-profile` must be full paths; otherwise the server is

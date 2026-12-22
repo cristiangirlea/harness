@@ -26,6 +26,7 @@ type MCPRestarter struct {
 	Answers func(ctx context.Context, addr string) bool
 	Idle    time.Duration // how long to wait for running calls to end; 0 gives up at once
 	Every   time.Duration // between two questions to a busy server
+	Lost    time.Duration // for a server to end that took a stop whose answer was lost
 	Wait    time.Duration // for a supervisor to start the server again
 	Up      time.Duration // for a server started here to answer
 }
@@ -39,6 +40,10 @@ func (r *MCPRestarter) defaults() {
 	}
 	if r.Every == 0 {
 		r.Every = 2 * time.Second
+	}
+	if r.Lost == 0 {
+		// The server gives its open requests 5 seconds when it stops.
+		r.Lost = 8 * time.Second
 	}
 	if r.Wait == 0 {
 		// Supervisors that take the exit for a crash commonly back off for up to a minute.
@@ -263,24 +268,26 @@ func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s 
 			}
 			supervised = parentRuns(procs[i], procs)
 		}
-		err := o.MCP.Stop(ctx, s.addr, s.tokenFile)
+		// Not cancelled with ctx: once asked, only the answer says whether the server goes on.
+		err := o.MCP.Stop(context.WithoutCancel(ctx), s.addr, s.tokenFile)
 		if err == nil {
 			return supervised, nil
 		}
-		if ctx.Err() != nil {
-			return supervised, errors.New("no longer waiting for running calls")
-		}
 		var busy *BusyError
 		var lost *url.Error
+		isBusy, isLost := errors.As(err, &busy), errors.As(err, &lost)
+		timeUp := !time.Now().Before(deadline)
 		// A busy machine can lose one answer; the server's own answers other than busy are final.
-		if !errors.As(err, &busy) && !(waiting && errors.As(err, &lost)) || o.MCP.Idle == 0 {
-			if procs, lerr := o.Lister.Processes(); lerr == nil && !slices.ContainsFunc(procs, p.same) {
+		if !(isBusy || isLost && waiting) || timeUp || ctx.Err() != nil {
+			switch {
+			case isLost && o.endsSoon(ctx, p):
 				return supervised, nil
+			case ctx.Err() != nil:
+				return supervised, errors.New("no longer waiting for running calls")
+			case o.MCP.Idle > 0 && (isBusy || waiting):
+				return supervised, fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
 			}
 			return supervised, err
-		}
-		if !time.Now().Before(deadline) {
-			return supervised, fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
 		}
 		if !waiting {
 			waiting = true
@@ -294,8 +301,24 @@ func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s 
 	}
 }
 
-// same tells p from another program that got its id during a long wait.
-func (p Process) same(q Process) bool { return q.PID == p.PID && slices.Equal(q.Args, p.Args) }
+// endsSoon gives a server that may have taken the stop the time to end its work.
+func (o *Options) endsSoon(ctx context.Context, p Process) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.MCP.Lost)
+	defer cancel()
+	return waitGone(ctx, o.Lister, p.PID, p.same) == nil
+}
+
+// same tells p from another program that got its id during a long wait. A listing can lack the
+// arguments for a moment; then only a clearly later start speaks against it.
+func (p Process) same(q Process) bool {
+	if q.PID != p.PID {
+		return false
+	}
+	if len(q.Args) == 0 {
+		return q.Start.IsZero() || p.Start.IsZero() || q.Start.Before(p.Start.Add(5*time.Second))
+	}
+	return slices.Equal(q.Args, p.Args)
+}
 
 // runsInside says that pid was started, through any number of processes, by of.
 func runsInside(pid, of int, procs []Process) bool {

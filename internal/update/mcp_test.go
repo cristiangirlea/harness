@@ -73,6 +73,7 @@ func (s *sharedSite) options() Options {
 		Wait:    10 * time.Millisecond,
 		Up:      10 * time.Millisecond,
 		Every:   time.Millisecond,
+		Lost:    time.Millisecond,
 	}
 	return o
 }
@@ -586,11 +587,9 @@ func TestRestartMCPLeavesTheStartToASupervisorThatGoesWithTheServer(t *testing.T
 		s.parent, s.dies = true, true
 		o := s.options()
 		o.MCP.Idle, o.MCP.Wait = time.Minute, time.Minute
-		stop, asked := o.MCP.Stop, 0
+		asked := 0
 		if byItself {
 			o.MCP.Stop = func(context.Context, string, string) error { s.up = false; return &BusyError{Running: 1} }
-		} else {
-			o.MCP.Stop = stop
 		}
 		o.MCP.Answers = func(context.Context, string) bool {
 			if asked++; asked == 3 {
@@ -715,6 +714,117 @@ func TestRunsInsideFollowsOnlyRealParents(t *testing.T) {
 	for pid, want := range map[int]bool{51: true, 50: true, 60: false, 1: false, 99: false} {
 		if got := runsInside(pid, 21, procs); got != want {
 			t.Errorf("pid %d inside 21: %v, want %v", pid, got, want)
+		}
+	}
+}
+
+// lostAnswer is what a stop that timed out returns; the server may still have taken it.
+var lostAnswer = &url.Error{Op: "Post", Err: context.DeadlineExceeded}
+
+func TestRestartMCPNoticesAStopWhoseAnswerWasLost(t *testing.T) {
+	for name, set := range map[string]func(*Options, *[]error){
+		"first question":  func(o *Options, a *[]error) { o.MCP.Idle, *a = time.Minute, []error{lostAnswer} },
+		"without waiting": func(o *Options, a *[]error) { o.MCP.Idle, *a = 0, []error{lostAnswer} },
+		"when time ran out": func(o *Options, a *[]error) {
+			o.MCP.Idle, *a = 50*time.Millisecond, []error{&BusyError{Running: 1}, lostAnswer}
+			o.MCP.Every = 100 * time.Millisecond
+		},
+	} {
+		s := newSharedSite(t)
+		s.replaced = true
+		o := s.options()
+		o.MCP.Lost = time.Minute
+		var answers []error
+		set(&o, &answers)
+		listsLeft := -1
+		o.Lister = listerFunc(func() ([]Process, error) {
+			if listsLeft > 0 {
+				if listsLeft--; listsLeft == 0 {
+					s.up = false
+				}
+			}
+			return s.Processes()
+		})
+		o.MCP.Stop = func(context.Context, string, string) error {
+			err := answers[0]
+			if answers = answers[1:]; len(answers) == 0 {
+				listsLeft = 2 // it stops a moment later
+			}
+			return err
+		}
+		if out := s.mustRun(o, 0); !strings.Contains(out, "mcp server restarted on "+sharedAddr) {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+}
+
+func TestRestartMCPTellsTheTruthWhenInterruptedDuringAQuestion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer     error
+		want, wont string
+	}{
+		"it agreed":  {nil, "failed to restart mcp server: ", "left running"},
+		"it is busy": {&BusyError{Running: 1}, "left running on the old build: no longer waiting for running calls", "is busy"},
+	} {
+		s := newSharedSite(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		o := s.options()
+		o.MCP.Idle = time.Hour
+		o.MCP.Stop = func(c context.Context, _, _ string) error {
+			cancel()
+			if c.Err() != nil {
+				return &url.Error{Op: "Post", Err: c.Err()}
+			}
+			s.up = tc.answer != nil
+			return tc.answer
+		}
+		s.out.Reset()
+		if code, err := Run(ctx, &s.out, o); err != nil || code != 1 {
+			t.Fatalf("%s: code %d, err %v", name, code, err)
+		}
+		wantLines(t, s.out.String(), tc.want)
+		if strings.Contains(s.out.String(), tc.wont) {
+			t.Errorf("%s: says %q:\n%s", name, tc.wont, s.out.String())
+		}
+	}
+}
+
+func TestRestartMCPKeepsWaitingWhenOneListingLacksTheArguments(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced, s.busyFor = true, 4
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	o.Lister = listerFunc(func() ([]Process, error) {
+		procs, err := s.Processes()
+		for i := range procs {
+			if procs[i].PID == 21 && len(s.asked) == 2 {
+				procs[i].Args = nil
+			}
+		}
+		return procs, err
+	})
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr+" (pid 22, by its supervisor)")
+	if len(s.asked) != 5 {
+		t.Errorf("asked %d times, want 5", len(s.asked))
+	}
+}
+
+func TestSameTellsAProcessFromTheNextWithItsID(t *testing.T) {
+	p := Process{PID: 21, Args: []string{"mcp"}, Start: stamp}
+	for _, tc := range []struct {
+		q    Process
+		want bool
+	}{
+		{Process{PID: 21, Args: []string{"mcp"}, Start: stamp}, true},
+		{Process{PID: 21, Args: []string{"mcp"}, Start: stamp.Add(time.Hour)}, true}, // the clock stepped
+		{Process{PID: 21, Start: stamp}, true},
+		{Process{PID: 21}, true},
+		{Process{PID: 21, Start: stamp.Add(time.Hour)}, false},
+		{Process{PID: 21, Args: []string{"--serve"}, Start: stamp}, false},
+		{Process{PID: 22, Args: []string{"mcp"}, Start: stamp}, false},
+	} {
+		if got := p.same(tc.q); got != tc.want {
+			t.Errorf("%+v: %v, want %v", tc.q, got, tc.want)
 		}
 	}
 }
