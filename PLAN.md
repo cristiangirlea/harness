@@ -297,6 +297,16 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-22: #1106, a load during a save of the backend preferences waits for the file instead of
+  returning the defaults (PR #1113). On Windows the name is briefly absent inside the rename, and so
+  is the temporary file, so a reader cannot see a save from that; plain, `os.Root` and POSIX renames
+  all show it. So a save keeps an empty `.backends-saving-*` marker around its rename, and a read
+  that finds the file missing beside a marker under 15 seconds old looks again every 10 ms for up to
+  2 seconds. With no marker it reads once more and answers: `hrn backends reset` deletes the file on
+  purpose. On one PC held to two cores, 57 of about 850,000 loads returned the defaults before and
+  none of about 1,350,000 after; it was never seen on an idle PC. Whether the file system or a
+  scanner causes the gap is not known. Seen on the way: `hrn backends set` ignores a failed load
+  (#1112).
 - 2026-12-21: #1111, a gated batch whose plan or best-of-k step the gate would always refuse is
   refused when the spec loads (PR #1114). The plan stage forces `auto` and the proposal step
   `readonly`, and a gated claude or codex runs only in `yolo`, so such a batch failed partway. The
