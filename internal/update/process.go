@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,7 +218,7 @@ func splitCommandLine(line string) []string {
 	return args
 }
 
-func waitGone(ctx context.Context, lister ProcessLister, pid int) error {
+func waitGone(ctx context.Context, lister ProcessLister, pid int, is func(Process) bool) error {
 	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -225,14 +226,7 @@ func waitGone(ctx context.Context, lister ProcessLister, pid int) error {
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, p := range procs {
-			if p.PID == pid {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(procs, is) {
 			return nil
 		}
 		select {
@@ -257,6 +251,6 @@ func Stop(lister ProcessLister) func(ctx context.Context, pid int) error {
 		p.Wait()
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		return waitGone(ctx, lister, pid)
+		return waitGone(ctx, lister, pid, func(p Process) bool { return p.PID == pid })
 	}
 }

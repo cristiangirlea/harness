@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,9 @@ type sharedSite struct {
 	stopErr  error
 	asked    [][2]string
 	replaced bool // a supervisor starts the server again
+	parent   bool // the process that started the server still runs
+	dies     bool // it ends together with the server
+	busyFor  int  // refusals before the server is idle
 	up       bool
 	exe      string
 	owner    string
@@ -38,6 +42,9 @@ func newSharedSite(t *testing.T) *sharedSite {
 
 func (s *sharedSite) Processes() ([]Process, error) {
 	procs := append([]Process{}, s.procs...)
+	if (s.parent || s.replaced) && (s.up || !s.dies) {
+		procs = append(procs, Process{PID: 6, Exe: "/bin/supervisor"})
+	}
 	if s.up {
 		procs = append(procs, Process{PID: 21, Exe: s.exe, Args: s.args, PPID: 6, ParentName: "supervisor", Owner: s.owner})
 	} else if s.replaced {
@@ -53,6 +60,10 @@ func (s *sharedSite) options() Options {
 	o.MCP = MCPRestarter{
 		Stop: func(_ context.Context, addr, tokenFile string) error {
 			s.asked = append(s.asked, [2]string{addr, tokenFile})
+			if s.busyFor > 0 {
+				s.busyFor--
+				return &BusyError{Running: s.busyFor + 1}
+			}
 			if s.stopErr == nil {
 				s.up = false
 			}
@@ -60,6 +71,9 @@ func (s *sharedSite) options() Options {
 		},
 		Answers: func(context.Context, string) bool { return s.up || s.replaced || s.starter.exe == s.b },
 		Wait:    10 * time.Millisecond,
+		Up:      10 * time.Millisecond,
+		Every:   time.Millisecond,
+		Lost:    time.Millisecond,
 	}
 	return o
 }
@@ -114,7 +128,7 @@ func TestRestartMCPReportsAServerThatDoesNotComeBack(t *testing.T) {
 
 func TestRestartMCPLeavesABusyServerRunning(t *testing.T) {
 	s := newSharedSite(t)
-	s.stopErr = errors.New("2 calls are running")
+	s.stopErr = &BusyError{Running: 2}
 	out := s.mustRun(s.options(), 1)
 	wantLines(t, out, "mcp server (pid 21) left running on the old build: 2 calls are running")
 	if s.starter.exe == s.b {
@@ -427,5 +441,437 @@ func TestRestartMCPOnANewerBuildKeepsItAndRestartsTheServer(t *testing.T) {
 	wantLines(t, out, s.b+" is newer than the release, left alone", "mcp server restarted on "+sharedAddr)
 	if s.contents(s.b) != before || len(s.asked) != 1 {
 		t.Errorf("asked %v\n%s", s.asked, out)
+	}
+}
+
+func TestRestartMCPWaitsForRunningCalls(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced, s.busyFor = true, 3
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	out := s.mustRun(o, 0)
+	wantLines(t, out, "mcp server (pid 21) is busy: 3 calls are running; waiting up to 1m0s, Ctrl+C leaves it on the old build",
+		"mcp server restarted on "+sharedAddr+" (pid 22, by its supervisor)")
+	if len(s.asked) != 4 || strings.Count(out, "is busy") != 1 {
+		t.Errorf("asked %d times; want 4, and one line about it\n%s", len(s.asked), out)
+	}
+}
+
+func TestRestartMCPGivesUpOnAServerThatStaysBusy(t *testing.T) {
+	s := newSharedSite(t)
+	s.stopErr = &BusyError{Running: 1}
+	o := s.options()
+	o.MCP.Idle = 20 * time.Millisecond
+	wantLines(t, s.mustRun(o, 1), "mcp server (pid 21) left running on the old build: still busy after 20ms: 1 call is running")
+	if s.starter.exe == s.b {
+		t.Error("started a second server beside the busy one")
+	}
+}
+
+func TestRestartMCPStopsWaitingWhenInterrupted(t *testing.T) {
+	s := newSharedSite(t)
+	s.stopErr = &BusyError{Running: 1}
+	ctx, cancel := context.WithCancel(context.Background())
+	o := s.options()
+	o.MCP.Idle = time.Hour
+	stop := o.MCP.Stop
+	o.MCP.Stop = func(c context.Context, addr, file string) error {
+		if len(s.asked) == 2 {
+			cancel()
+		}
+		return stop(c, addr, file)
+	}
+	s.out.Reset()
+	code, err := Run(ctx, &s.out, o)
+	if err != nil || code != 1 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	wantLines(t, s.out.String(), "left running on the old build: no longer waiting for running calls")
+	if s.starter.exe == s.b {
+		t.Error("started a server after the interruption")
+	}
+}
+
+func TestRestartMCPCarriesOnWhenTheBusyServerGoesAwayByItself(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced = true
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	o.MCP.Stop = func(context.Context, string, string) error {
+		if !s.up {
+			t.Error("asked the server that replaced the busy one to stop")
+		}
+		s.up = false
+		return &BusyError{Running: 1}
+	}
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr+" (pid 22, by its supervisor)")
+}
+
+func TestRestartMCPDoesNotStartASecondServerBesideASlowSupervisor(t *testing.T) {
+	s := newSharedSite(t)
+	s.parent = true
+	o := s.options()
+	o.MCP.Wait = time.Minute
+	asked := 0
+	o.MCP.Answers = func(context.Context, string) bool {
+		if s.up {
+			return true
+		}
+		if asked++; asked == 3 {
+			s.replaced = true
+		}
+		return s.replaced
+	}
+	out := s.mustRun(o, 0)
+	wantLines(t, out, "mcp server (pid 21) stopped; waiting up to 1m0s for its supervisor to start it again", "(pid 22, by its supervisor)")
+	if s.starter.exe == s.b {
+		t.Error("started a server while its supervisor was about to")
+	}
+}
+
+func TestRestartMCPStartsAtOnceWhenNothingIsLeftToDoIt(t *testing.T) {
+	s := newSharedSite(t)
+	o := s.options()
+	o.MCP.Wait = time.Hour
+	out := s.mustRun(o, 0)
+	wantLines(t, out, "mcp server (pid 21) stopped; what started it is gone, so it is started here", "(pid 4242, log ")
+	if strings.Contains(out, "supervisor") {
+		t.Errorf("speaks of a supervisor:\n%s", out)
+	}
+}
+
+func TestAProcessThatTookTheParentsIDIsNoSupervisor(t *testing.T) {
+	server := Process{PID: 21, PPID: 6, Start: stamp}
+	for _, tc := range []struct {
+		procs []Process
+		want  bool
+	}{
+		{[]Process{{PID: 6, Start: stamp.Add(-time.Hour)}}, true},
+		{[]Process{{PID: 6}}, true},
+		{[]Process{{PID: 6, Start: stamp.Add(time.Hour)}}, false},
+		{[]Process{{PID: 7, Start: stamp.Add(-time.Hour)}}, false},
+		{nil, false},
+	} {
+		if got := parentRuns(server, tc.procs); got != tc.want {
+			t.Errorf("%+v: %v, want %v", tc.procs, got, tc.want)
+		}
+	}
+}
+
+func TestStopMCPSaysHowBusyTheServerIs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"running":2}`))
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(strings.Repeat("a", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var busy *BusyError
+	if err := StopMCP(context.Background(), strings.TrimPrefix(srv.URL, "http://"), file); !errors.As(err, &busy) || busy.Running != 2 {
+		t.Errorf("%v; want a busy server with 2 calls", err)
+	}
+}
+
+func TestRestartMCPDryRunSaysThatItWouldWait(t *testing.T) {
+	s := newSharedSite(t)
+	o := s.options()
+	o.DryRun, o.MCP.Idle = true, time.Minute
+	wantLines(t, s.mustRun(o, 0), "would restart mcp server (pid 21) on "+sharedAddr+" once no call is running, waiting up to 1m0s")
+}
+
+func TestRestartMCPLeavesTheStartToASupervisorThatGoesWithTheServer(t *testing.T) {
+	for name, byItself := range map[string]bool{"after the stop": false, "while it was busy": true} {
+		s := newSharedSite(t)
+		s.parent, s.dies = true, true
+		o := s.options()
+		o.MCP.Idle, o.MCP.Wait = time.Minute, time.Minute
+		asked := 0
+		if byItself {
+			o.MCP.Stop = func(context.Context, string, string) error { s.up = false; return &BusyError{Running: 1} }
+		}
+		o.MCP.Answers = func(context.Context, string) bool {
+			if asked++; asked == 3 {
+				s.replaced = true
+			}
+			return s.replaced
+		}
+		wantLines(t, s.mustRun(o, 0), "waiting up to 1m0s for its supervisor", "(pid 22, by its supervisor)")
+		if s.starter.exe == s.b {
+			t.Errorf("%s: started a server beside the supervisor's", name)
+		}
+	}
+}
+
+func TestRestartMCPAsksAgainAfterALostAnswer(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced = true
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	answers := []error{&BusyError{Running: 1}, &url.Error{Op: "Post", Err: context.DeadlineExceeded}, &BusyError{Running: 1}, nil}
+	o.MCP.Stop = func(context.Context, string, string) error {
+		err := answers[0]
+		answers = answers[1:]
+		s.up = err != nil
+		return err
+	}
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr)
+	if len(answers) != 0 {
+		t.Errorf("%d answers not asked for", len(answers))
+	}
+}
+
+func TestRestartMCPDoesNotWaitOnAnswersThatAreNotBusy(t *testing.T) {
+	for _, err := range []error{&url.Error{Op: "Post", Err: errors.New("connection refused")}, errors.New("it answered 401 Unauthorized")} {
+		s := newSharedSite(t)
+		s.stopErr = err
+		o := s.options()
+		o.MCP.Idle = time.Hour
+		wantLines(t, s.mustRun(o, 1), "left running on the old build: "+err.Error())
+		if len(s.asked) != 1 {
+			t.Errorf("%v: asked %d times", err, len(s.asked))
+		}
+	}
+}
+
+func TestRestartMCPGivesEveryServerItsOwnTimeToFinish(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced = true
+	second := Process{PID: 31, Exe: s.b, Args: []string{"mcp", "--http", "127.0.0.1:8746", "--token-file", s.args[4], "--dir", s.home}, PPID: 6, Owner: currentOwner()}
+	secondUp, busy := true, 1
+	o := s.options()
+	o.Lister = listerFunc(func() ([]Process, error) {
+		procs, err := s.Processes()
+		q := second
+		if !secondUp {
+			q.PID = 32
+		}
+		return append(procs, q), err
+	})
+	o.MCP.Idle = time.Second
+	stop := o.MCP.Stop
+	o.MCP.Stop = func(ctx context.Context, addr, file string) error {
+		if addr == sharedAddr {
+			time.Sleep(1100 * time.Millisecond) // longer than the time for calls
+			return stop(ctx, addr, file)
+		}
+		if busy--; busy >= 0 {
+			return &BusyError{Running: 1}
+		}
+		secondUp = false
+		return nil
+	}
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr, "mcp server restarted on 127.0.0.1:8746 (pid 32, by its supervisor)")
+}
+
+func TestRestartMCPSeesThatAnotherProgramTookTheServersID(t *testing.T) {
+	s := newSharedSite(t)
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	o.Lister = listerFunc(func() ([]Process, error) {
+		procs, err := s.Processes()
+		if !s.up {
+			procs = append(procs, Process{PID: 21, Exe: "/bin/other", Args: []string{"--serve"}})
+		}
+		return procs, err
+	})
+	o.MCP.Stop = func(context.Context, string, string) error { s.up = false; return &BusyError{Running: 1} }
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr+" (pid 4242")
+}
+
+func TestRestartMCPWaitsForASupervisorItCannotSee(t *testing.T) {
+	s := newSharedSite(t)
+	o := s.options()
+	lists := 0
+	o.Lister = listerFunc(func() ([]Process, error) {
+		if lists++; lists == 2 {
+			return nil, errors.New("no access")
+		}
+		return s.Processes()
+	})
+	wantLines(t, s.mustRun(o, 0), "for its supervisor to start it again")
+}
+
+func TestRestartMCPRefusesToWaitForItsOwnCall(t *testing.T) {
+	s := newSharedSite(t)
+	o := s.options()
+	o.MCP.Idle = time.Hour
+	o.Lister = listerFunc(func() ([]Process, error) {
+		procs, err := s.Processes()
+		return append(procs, Process{PID: 50, PPID: 21}, Process{PID: 51, PPID: 50}, Process{PID: os.Getpid(), PPID: 51}), err
+	})
+	wantLines(t, s.mustRun(o, 1), "left running on the old build: this update runs inside one of its calls; run it from a terminal")
+	if len(s.asked) != 0 {
+		t.Errorf("asked %v", s.asked)
+	}
+}
+
+func TestRunsInsideFollowsOnlyRealParents(t *testing.T) {
+	at := func(m int) time.Time { return stamp.Add(time.Duration(m) * time.Minute) }
+	procs := []Process{{PID: 1, PPID: 1}, {PID: 21, PPID: 1, Start: at(0)}, {PID: 50, PPID: 21, Start: at(1)}, {PID: 51, PPID: 50, Start: at(2)},
+		{PID: 60, PPID: 61, Start: at(1)}, {PID: 61, PPID: 21, Start: at(5)}}
+	for pid, want := range map[int]bool{51: true, 50: true, 60: false, 1: false, 99: false} {
+		if got := runsInside(pid, 21, procs); got != want {
+			t.Errorf("pid %d inside 21: %v, want %v", pid, got, want)
+		}
+	}
+}
+
+// lostAnswer is what a stop that timed out returns; the server may still have taken it.
+var lostAnswer = &url.Error{Op: "Post", Err: context.DeadlineExceeded}
+
+func TestRestartMCPNoticesAStopWhoseAnswerWasLost(t *testing.T) {
+	for name, set := range map[string]func(*Options, *[]error){
+		"first question":  func(o *Options, a *[]error) { o.MCP.Idle, *a = time.Minute, []error{lostAnswer} },
+		"without waiting": func(o *Options, a *[]error) { o.MCP.Idle, *a = 0, []error{lostAnswer} },
+		"when time ran out": func(o *Options, a *[]error) {
+			o.MCP.Idle, *a = time.Second, []error{&BusyError{Running: 1}, lostAnswer}
+			o.MCP.Every = 1100 * time.Millisecond
+		},
+	} {
+		s := newSharedSite(t)
+		s.replaced = true
+		o := s.options()
+		o.MCP.Lost = time.Minute
+		var answers []error
+		set(&o, &answers)
+		listsLeft := -1
+		o.Lister = listerFunc(func() ([]Process, error) {
+			if listsLeft > 0 {
+				if listsLeft--; listsLeft == 0 {
+					s.up = false
+				}
+			}
+			return s.Processes()
+		})
+		o.MCP.Stop = func(context.Context, string, string) error {
+			err := answers[0]
+			if answers = answers[1:]; len(answers) == 0 {
+				listsLeft = 2 // it stops a moment later
+			}
+			return err
+		}
+		if out := s.mustRun(o, 0); !strings.Contains(out, "mcp server restarted on "+sharedAddr) {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+}
+
+func TestRestartMCPTellsTheTruthWhenInterruptedDuringAQuestion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer     error
+		want, wont string
+	}{
+		"it agreed":  {nil, "failed to restart mcp server: ", "left running"},
+		"it is busy": {&BusyError{Running: 1}, "left running on the old build: no longer waiting for running calls", "is busy"},
+	} {
+		s := newSharedSite(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		o := s.options()
+		o.MCP.Idle = time.Hour
+		o.MCP.Stop = func(c context.Context, _, _ string) error {
+			cancel()
+			if c.Err() != nil {
+				return &url.Error{Op: "Post", Err: c.Err()}
+			}
+			s.up = tc.answer != nil
+			return tc.answer
+		}
+		s.out.Reset()
+		if code, err := Run(ctx, &s.out, o); err != nil || code != 1 {
+			t.Fatalf("%s: code %d, err %v", name, code, err)
+		}
+		wantLines(t, s.out.String(), tc.want)
+		if strings.Contains(s.out.String(), tc.wont) {
+			t.Errorf("%s: says %q:\n%s", name, tc.wont, s.out.String())
+		}
+	}
+}
+
+func TestRestartMCPKeepsWaitingWhenOneListingLacksTheArguments(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced, s.busyFor = true, 4
+	o := s.options()
+	o.MCP.Idle = time.Minute
+	o.Lister = listerFunc(func() ([]Process, error) {
+		procs, err := s.Processes()
+		for i := range procs {
+			if procs[i].PID == 21 && len(s.asked) == 2 {
+				procs[i].Args = nil
+			}
+		}
+		return procs, err
+	})
+	wantLines(t, s.mustRun(o, 0), "mcp server restarted on "+sharedAddr+" (pid 22, by its supervisor)")
+	if len(s.asked) != 5 {
+		t.Errorf("asked %d times, want 5", len(s.asked))
+	}
+}
+
+func TestSameTellsAProcessFromTheNextWithItsID(t *testing.T) {
+	p := Process{PID: 21, Args: []string{"mcp"}, Start: stamp}
+	for _, tc := range []struct {
+		q    Process
+		want bool
+	}{
+		{Process{PID: 21, Args: []string{"mcp"}, Start: stamp}, true},
+		{Process{PID: 21, Args: []string{"mcp"}, Start: stamp.Add(time.Hour)}, true}, // the clock stepped
+		{Process{PID: 21, Start: stamp}, true},
+		{Process{PID: 21}, true},
+		{Process{PID: 21, Start: stamp.Add(time.Hour)}, false},
+		{Process{PID: 21, Args: []string{"--serve"}, Start: stamp}, false},
+		{Process{PID: 22, Args: []string{"mcp"}, Start: stamp}, false},
+	} {
+		if got := p.same(tc.q); got != tc.want {
+			t.Errorf("%+v: %v, want %v", tc.q, got, tc.want)
+		}
+	}
+}
+
+func TestRestartMCPStopsNoServerAfterAnInterruption(t *testing.T) {
+	const secondAddr = "127.0.0.1:8746"
+	for name, during := range map[string]string{"a question to another server": "question", "the listing before the question": "listing"} {
+		s := newSharedSite(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		o := s.options()
+		o.MCP.Idle = time.Hour
+		var asked []string
+		o.MCP.Stop = func(_ context.Context, addr, _ string) error {
+			asked = append(asked, addr)
+			cancel()
+			return &BusyError{Running: 1}
+		}
+		lists := 0
+		o.Lister = listerFunc(func() ([]Process, error) {
+			if lists++; lists == 2 && during == "listing" {
+				cancel()
+			}
+			procs, err := s.Processes()
+			return append(procs, Process{PID: 31, Exe: s.b, Args: []string{"mcp", "--http", secondAddr, "--token-file", s.args[4], "--dir", s.home}, Owner: currentOwner()}), err
+		})
+		s.out.Reset()
+		if code, err := Run(ctx, &s.out, o); err != nil || code != 1 {
+			t.Fatalf("%s: code %d, err %v", name, code, err)
+		}
+		want := 0
+		if during == "question" {
+			want = 1
+		}
+		if len(asked) != want || strings.Count(s.out.String(), "left running on the old build: no longer waiting") != 2 {
+			t.Errorf("%s: asked %v, want %d\n%s", name, asked, want, s.out.String())
+		}
+	}
+}
+
+func TestRestartMCPReportsAFinalAnswerAfterABusyOne(t *testing.T) {
+	s := newSharedSite(t)
+	s.busyFor, s.stopErr = 1, errors.New("it answered 401 Unauthorized")
+	o := s.options()
+	o.MCP.Idle = time.Hour
+	out := s.mustRun(o, 1)
+	wantLines(t, out, "left running on the old build: it answered 401 Unauthorized")
+	if strings.Contains(out, "still busy") {
+		t.Errorf("calls a refusal busy:\n%s", out)
 	}
 }
