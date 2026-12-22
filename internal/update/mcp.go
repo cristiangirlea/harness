@@ -268,6 +268,9 @@ func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s 
 			}
 			supervised = parentRuns(procs[i], procs)
 		}
+		if ctx.Err() != nil {
+			return supervised, errors.New("no longer waiting for running calls")
+		}
 		// Not cancelled with ctx: once asked, only the answer says whether the server goes on.
 		err := o.MCP.Stop(context.WithoutCancel(ctx), s.addr, s.tokenFile)
 		if err == nil {
@@ -284,7 +287,7 @@ func (o *Options) stopWhenIdle(ctx context.Context, out io.Writer, p Process, s 
 				return supervised, nil
 			case ctx.Err() != nil:
 				return supervised, errors.New("no longer waiting for running calls")
-			case o.MCP.Idle > 0 && (isBusy || waiting):
+			case o.MCP.Idle > 0 && (isBusy || isLost && waiting):
 				return supervised, fmt.Errorf("still busy after %s: %w", o.MCP.Idle, err)
 			}
 			return supervised, err

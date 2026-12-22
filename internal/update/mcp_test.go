@@ -726,8 +726,8 @@ func TestRestartMCPNoticesAStopWhoseAnswerWasLost(t *testing.T) {
 		"first question":  func(o *Options, a *[]error) { o.MCP.Idle, *a = time.Minute, []error{lostAnswer} },
 		"without waiting": func(o *Options, a *[]error) { o.MCP.Idle, *a = 0, []error{lostAnswer} },
 		"when time ran out": func(o *Options, a *[]error) {
-			o.MCP.Idle, *a = 50*time.Millisecond, []error{&BusyError{Running: 1}, lostAnswer}
-			o.MCP.Every = 100 * time.Millisecond
+			o.MCP.Idle, *a = time.Second, []error{&BusyError{Running: 1}, lostAnswer}
+			o.MCP.Every = 1100 * time.Millisecond
 		},
 	} {
 		s := newSharedSite(t)
@@ -826,5 +826,52 @@ func TestSameTellsAProcessFromTheNextWithItsID(t *testing.T) {
 		if got := p.same(tc.q); got != tc.want {
 			t.Errorf("%+v: %v, want %v", tc.q, got, tc.want)
 		}
+	}
+}
+
+func TestRestartMCPStopsNoServerAfterAnInterruption(t *testing.T) {
+	const secondAddr = "127.0.0.1:8746"
+	for name, during := range map[string]string{"a question to another server": "question", "the listing before the question": "listing"} {
+		s := newSharedSite(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		o := s.options()
+		o.MCP.Idle = time.Hour
+		var asked []string
+		o.MCP.Stop = func(_ context.Context, addr, _ string) error {
+			asked = append(asked, addr)
+			cancel()
+			return &BusyError{Running: 1}
+		}
+		lists := 0
+		o.Lister = listerFunc(func() ([]Process, error) {
+			if lists++; lists == 2 && during == "listing" {
+				cancel()
+			}
+			procs, err := s.Processes()
+			return append(procs, Process{PID: 31, Exe: s.b, Args: []string{"mcp", "--http", secondAddr, "--token-file", s.args[4], "--dir", s.home}, Owner: currentOwner()}), err
+		})
+		s.out.Reset()
+		if code, err := Run(ctx, &s.out, o); err != nil || code != 1 {
+			t.Fatalf("%s: code %d, err %v", name, code, err)
+		}
+		want := 0
+		if during == "question" {
+			want = 1
+		}
+		if len(asked) != want || strings.Count(s.out.String(), "left running on the old build: no longer waiting") != 2 {
+			t.Errorf("%s: asked %v, want %d\n%s", name, asked, want, s.out.String())
+		}
+	}
+}
+
+func TestRestartMCPReportsAFinalAnswerAfterABusyOne(t *testing.T) {
+	s := newSharedSite(t)
+	s.busyFor, s.stopErr = 1, errors.New("it answered 401 Unauthorized")
+	o := s.options()
+	o.MCP.Idle = time.Hour
+	out := s.mustRun(o, 1)
+	wantLines(t, out, "left running on the old build: it answered 401 Unauthorized")
+	if strings.Contains(out, "still busy") {
+		t.Errorf("calls a refusal busy:\n%s", out)
 	}
 }
