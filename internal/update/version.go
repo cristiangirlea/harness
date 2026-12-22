@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -72,6 +74,30 @@ func (v Version) Same(o Version) bool {
 		return v.Module == o.Module
 	}
 	return v.Line == o.Line
+}
+
+var numbersRE = regexp.MustCompile(`^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:[-+].*)?$`)
+
+func numbers(version string) []int {
+	m := numbersRE.FindStringSubmatch(version)
+	if m == nil {
+		return nil
+	}
+	n := make([]int, 3)
+	for i := range n {
+		n[i], _ = strconv.Atoi(m[i+1])
+	}
+	return n
+}
+
+// NewerThan says that v was built after release; it is false when v's numbers do not tell.
+// Builds of main after vX.Y.Z carry the module version vX.Y.(Z+1)-0.<time>-<commit>.
+func (v Version) NewerThan(release Version) bool {
+	r := numbers(release.Release)
+	if r == nil {
+		return false
+	}
+	return slices.Compare(numbers(v.Module), r) > 0 || slices.Compare(numbers(v.Release), r) > 0
 }
 
 // Short selects commit, module, release or "unknown" for backups.

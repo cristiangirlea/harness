@@ -353,6 +353,10 @@ one a session built in a scratch folder. Whatever the source, the candidate is r
 `candidate:` lines and stops with `already current` when every target names the same commit or
 module version as the candidate; otherwise a target that already does is listed as `already
 current` and left alone (no backup, its watch not restarted), and the others are updated.
+The newest release never replaces a newer build, such as one from `--main`: that copy is left
+alone and counts as current. A build is newer when its module version or its own number is above
+the release's; one whose version does not tell, such as a checkout build without tags, is updated.
+To go back on purpose, name the source (`--ref v0.4.0`, `--file`) or use `--rollback`.
 Two `modified` builds of one commit count as the same only when their files contain identical bytes.
 
 **Targets.** The running executable (resolved through symlinks) and every `hrn` (`hrn.exe`) on

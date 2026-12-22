@@ -94,3 +94,35 @@ func TestShortNamesTheBuildForABackupFile(t *testing.T) {
 		t.Errorf("an empty version is %q; want unknown", got)
 	}
 }
+
+func TestNewerThanReadsTheModuleAndTheReleaseNumber(t *testing.T) {
+	const c = "20261222132057-f730e5316b61"
+	for _, tc := range []struct {
+		installed, release string
+		want               bool
+	}{
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0." + c + ")", "hrn 0.4.0 (go1.27.5, v0.4.0, 1c78563ee27d)", true},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0." + c + "+dirty)", "hrn 0.4.0 (go1.27.5, v0.4.0, 1c78563ee27d)", true},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0." + c + ")", "hrn 0.4.1 (go1.27.5, v0.4.1, 1c78563ee27d)", false},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0." + c + ")", "hrn 0.5.0 (go1.27.5, v0.5.0, 1c78563ee27d)", false},
+		{"hrn 0.4.0 (go1.27.5, v0.4.0, 1c78563ee27d)", "hrn 0.4.0 (go1.27.5, v0.4.0, 1c78563ee27d)", false},
+		{"hrn 0.10.0 (go1.27.5)", "hrn 0.9.0 (go1.27.5)", true},
+		{"hrn 0.9.0 (go1.27.5)", "hrn 0.10.0 (go1.27.5)", false},
+		{"hrn 0.5.0 (go1.27.5, v0.0.0-" + c + ")", "hrn 0.4.0 (go1.27.5)", true},
+		{"hrn 0.4.0 (go1.27.5, v0.0.0-" + c + ")", "hrn 0.4.0 (go1.27.5)", false},
+		{"hrn dev (go1.27.5)", "hrn 0.4.0 (go1.27.5)", false},
+		{"hrn 0.4.0 (go1.27.5)", "hrn dev (go1.27.5)", false},
+	} {
+		installed, err := ParseVersionLine(tc.installed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := ParseVersionLine(tc.release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := installed.NewerThan(release); got != tc.want {
+			t.Errorf("%s over %s: newer = %v, want %v", tc.installed, tc.release, got, tc.want)
+		}
+	}
+}

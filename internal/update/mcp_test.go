@@ -417,3 +417,15 @@ func TestRollbackRestartsTheMCPServerToo(t *testing.T) {
 	o.Source, o.Rollback = Source{}, true
 	wantLines(t, s.mustRun(o, 0), "rolled back "+s.b, "mcp server restarted on "+sharedAddr)
 }
+
+func TestRestartMCPOnANewerBuildKeepsItAndRestartsTheServer(t *testing.T) {
+	s := newSharedSite(t)
+	s.replaced = true
+	s.fromMain(s.a, s.b)
+	before := s.contents(s.b)
+	out := s.mustRun(s.releaseOptions(s.options()), 0)
+	wantLines(t, out, s.b+" is newer than the release, left alone", "mcp server restarted on "+sharedAddr)
+	if s.contents(s.b) != before || len(s.asked) != 1 {
+		t.Errorf("asked %v\n%s", s.asked, out)
+	}
+}
