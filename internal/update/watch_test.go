@@ -64,12 +64,13 @@ func TestWatchAddrReadsEverySpellingOfTheFlag(t *testing.T) {
 }
 
 type fakeStarter struct {
-	stopped []int
-	exe     string
-	args    []string
-	stdout  string
-	stderr  string
-	stopErr error
+	stopped  []int
+	exe      string
+	args     []string
+	stdout   string
+	stderr   string
+	stopErr  error
+	startErr error
 }
 
 func (f *fakeStarter) restarter(home string, logs func(int) (string, string)) Restarter {
@@ -80,7 +81,7 @@ func (f *fakeStarter) restarter(home string, logs func(int) (string, string)) Re
 		},
 		Start: func(exe string, args []string, stdout, stderr string) (int, error) {
 			f.exe, f.args, f.stdout, f.stderr = exe, args, stdout, stderr
-			return 4242, nil
+			return 4242, f.startErr
 		},
 		Logs: logs,
 		Home: home,

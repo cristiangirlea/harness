@@ -57,6 +57,8 @@ func serveMCPHTTP(ctx context.Context, server *mcp.Server, ln net.Listener, toke
 		h.Close()
 		return err
 	case <-ctx.Done():
+	case <-h.Stopping():
+		fmt.Fprintln(os.Stderr, "hrn mcp: stopping, as asked by a client with the token")
 	}
 	h.Close()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

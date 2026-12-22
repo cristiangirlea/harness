@@ -65,12 +65,13 @@ Usage:
   hrn retrieval fixture|compare [flags]
   hrn retrieval pack --adamap ABSOLUTE_PATH --sha256 HEX
                                  compare saved evidence without model calls
-  hrn version                     print the hrn version, Go version and commit
-  hrn update [--main | --ref REF | --file PATH] [--dry-run] [--rollback]
+  hrn version                     print the hrn version, Go version and commit, and a newer release if there is one
+  hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]
                                  replace every hrn on this computer with the newest release (default), a
                                  go install of REF (--main is --ref main) or a binary already built, each
-                                 under a backup beside it, and restart a running hrn watch; --rollback puts
-                                 the backups back
+                                 under a backup beside it, and restart a running hrn watch; --restart-mcp also
+                                 restarts a shared hrn mcp --http that runs no call; --rollback puts the
+                                 backups back
   hrn runs [-n N]                 list recent runs
   hrn runs prune --older-than AGE remove old runs and records (--keep N, --dry-run)
   hrn show [--json] <run-id>      replay a recorded run
@@ -248,6 +249,9 @@ func main() {
 		code, err = cmdExec(os.Args[2:])
 	case "backends":
 		err = cmdBackends(os.Args[2:])
+		if err == nil && len(os.Args) == 2 {
+			noteNewRelease(os.Stderr, atTerminal(), releaseNotice())
+		}
 	case "remote":
 		err = runRemote(os.Args[2:], os.Stdout)
 	case "knowledge":
@@ -295,6 +299,7 @@ func main() {
 	case "version", "--version", "-V":
 		info, _ := debug.ReadBuildInfo()
 		fmt.Println(versionLine(info))
+		noteNewRelease(os.Stderr, atTerminal(), releaseNotice())
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:

@@ -5,14 +5,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 
+	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/runlog"
 	"github.com/cristiangirlea/harness/internal/update"
 )
 
-const updateUsage = "usage: hrn update [--main | --ref REF | --file PATH] [--dry-run] [--rollback]"
+const updateUsage = "usage: hrn update [--main | --ref REF | --file PATH] [--restart-mcp] [--dry-run] [--rollback]"
 
 func cmdUpdate(args []string) (int, error) {
 	opts, err := updateOptions(args)
@@ -24,6 +26,22 @@ func cmdUpdate(args []string) (int, error) {
 	return update.Run(ctx, os.Stdout, opts)
 }
 
+// noteNewRelease stays quiet for scripts and agents, which would read the line or wait for the request.
+func noteNewRelease(w io.Writer, terminal bool, n update.Notice) {
+	if !terminal || os.Getenv("HRN_NO_UPDATE_CHECK") != "" {
+		return
+	}
+	if line := n.Line(context.Background()); line != "" {
+		fmt.Fprintln(w, line)
+	}
+}
+
+func releaseNotice() update.Notice {
+	return update.Notice{Home: runlog.Home(), Current: agent.Version}
+}
+
+func atTerminal() bool { return isTerminal(os.Stdout) && isTerminal(os.Stderr) }
+
 // GITHUB_TOKEN may authenticate API requests but must never reach printed output.
 func updateOptions(args []string) (update.Options, error) {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
@@ -32,6 +50,7 @@ func updateOptions(args []string) (update.Options, error) {
 	file := fs.String("file", "", "")
 	dryRun := fs.Bool("dry-run", false, "")
 	rollback := fs.Bool("rollback", false, "")
+	restartMCP := fs.Bool("restart-mcp", false, "")
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -54,7 +73,7 @@ func updateOptions(args []string) (update.Options, error) {
 	if *rollback && sources > 0 {
 		return update.Options{}, fmt.Errorf("--rollback puts the backups back; it takes no source\n%s", updateUsage)
 	}
-	opts := update.Options{DryRun: *dryRun, Rollback: *rollback, Home: runlog.Home()}
+	opts := update.Options{DryRun: *dryRun, Rollback: *rollback, RestartMCP: *restartMCP, Home: runlog.Home()}
 	switch {
 	case *mainBranch:
 		opts.Source.Ref = "main"

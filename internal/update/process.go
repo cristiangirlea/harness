@@ -109,6 +109,16 @@ func fromTargets(procs []Process, targets []string, sub string) []Process {
 	return out
 }
 
+func targetOf(exe string, targets []string) string {
+	exe = Resolved(exe)
+	for _, t := range targets {
+		if samePath(exe, Resolved(t)) {
+			return t
+		}
+	}
+	return ""
+}
+
 // Resolved expands symlinks and Windows 8.3 names, returning path on failure.
 func Resolved(path string) string {
 	if r, err := filepath.EvalSymlinks(path); err == nil {

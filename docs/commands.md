@@ -31,8 +31,8 @@ For the shapes and compatibility rules of `--json` output, see [Versioned JSON o
 | `hrn retrieval compare --manifest FILE --samples FILE [--baseline-preparation FILE] [--candidate-preparation FILE] [--reuse N] [--runs] [--json]` | Compare saved retrieval evidence and verify measured run references locally, without a model call. Match each run on the requested model in `task.json`; a run without a requested model matches only when its reported result model exactly equals the variant model. Text output shows a differing provider-reported model. |
 | `hrn retrieval samples --manifest FILE --eval ID[:OFFSET] [--eval ...]` | Read a validated manifest, saved eval results, their original and rerun batch records, and enabled attempts' local `retrieval.json` files, then print indented comparison samples; OFFSET defaults to zero. Refuse unknown, duplicate, missing or out-of-range cells, unfinished task statuses, missing attempts, empty attempt run IDs, missing or inconsistent batch tasks, and unreadable retrieval records. |
 | `hrn retrieval corpus-digest FILE` | Read JSON corpus entries from an import request or knowledge inspect response and print the SHA-256 of compact, unescaped UTF-8 JSON rows `[key, source, content_sha256]`, sorted by those three fields, without a newline in the hashed bytes. Refuse a file with no entries or invalid UTF-8 in entry fields. |
-| `hrn version` | Print the hrn version, the Go version, and the commit it was built from (a `go install` build shows its module version instead; Go does not stamp builds made inside a `git worktree`). |
-| `hrn update [--main \| --ref REF \| --file PATH] [--dry-run] [--rollback]` | Replace every hrn copy on this computer with the newest release, a build of a ref or a file, each under a backup, and restart a running `hrn watch`; `--rollback` puts the backups back (see [hrn update](#hrn-update)). |
+| `hrn version` | Print the hrn version, the Go version, and the commit it was built from (a `go install` build shows its module version instead; Go does not stamp builds made inside a `git worktree`). At a terminal it also names [a newer release](#a-newer-release). |
+| `hrn update [--main \| --ref REF \| --file PATH] [--restart-mcp] [--dry-run] [--rollback]` | Replace every hrn copy on this computer with the newest release, a build of a ref or a file, each under a backup, and restart a running `hrn watch`; `--restart-mcp` also restarts a shared MCP server that runs no call; `--rollback` puts the backups back (see [hrn update](#hrn-update)). |
 | `hrn runs [-n N] [--json [--repo OWNER/NAME]]` | List recent runs. `--json` prints `{version: 1, runs: [...]}`, newest first, each with `id`, `backend`, `status` (`running` while a run has no result), `started`, `duration_ms` (0 while running), `repo` and `branch`, never a prompt or an answer. `--repo` keeps the runs whose recorded repository is `github.com/OWNER/NAME` (any case), opens only run folders from the last 14 days, and counts only those runs toward `-n`. |
 | `hrn runs prune --older-than 30d [--keep N] [--dry-run]` | Remove old runs, batch records and eval records; first fold what it removes into the experience ledger, removing nothing if that fails (see [Run records](run-records.md#the-experience-ledger)). |
 | `hrn show [--json] <id>` | Replay a recorded run. |
@@ -380,8 +380,39 @@ left running. On macOS the watch is found through `ps`, which shows the program 
 a bare `hrn` is looked up on the `PATH` of `hrn update` itself.
 
 **MCP servers.** Running `hrn mcp` processes are listed under "still on the old build until their
-host restarts them", with pid, parent and start time, and never stopped: the host (Claude Code,
-Codex) that started them owns them and respawns them on its next start.
+host restarts them", with pid, parent and start time. One on stdio is never stopped: the host
+(Claude Code, Codex) that started it owns it and respawns it on its next start.
+
+`--restart-mcp` also restarts the [shared servers](mcp.md#one-server-for-every-session---http)
+(`hrn mcp --http`) started from an updated copy:
+
+- hrn asks the server to stop, with the token from its `--token-file`. A server with a call
+  running refuses and is left running, so no call is cut off; one that agrees takes no new call.
+  Open sessions end, and their clients initialize again.
+- It then waits up to 30 seconds for a supervisor to start the server again. If nothing answers on
+  the address by then, it starts the server itself with the same arguments, its output going to
+  `mcp-<port>.log` under `HRN_HOME`. That server gets the environment of `hrn update`, so set
+  `HRN_HOME` and the like as they were. A supervisor that takes longer than that finds the port in use.
+- `--dir`, `--token-file` and `--retrieval-profile` must be full paths; otherwise the server is
+  left running, since a relative path would mean another folder from here.
+- When every hrn is `already current`, it restarts only the servers started before the installed
+  file was written.
+- Servers from v0.4.0 and earlier do not know the request: restart those by hand once.
+
+The exit code is 1 when a server was left running on the old build or did not come back.
+
+#### A newer release
+
+At a terminal, `hrn version` and `hrn backends` add one line on stderr when a newer release exists:
+
+```
+hrn v0.5.0 is available (this is 0.4.0): run hrn update
+```
+
+For this they ask GitHub's release API at most once a day, without a token and for at most two
+seconds, and keep the answer in `update-check.json` under `HRN_HOME`. A failed request says nothing
+and is not repeated that day. When stdout or stderr is not a terminal, as in scripts and agent
+runs, nothing is asked or printed. `HRN_NO_UPDATE_CHECK=1` turns it off.
 
 ### Remote development jobs
 

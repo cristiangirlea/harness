@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristiangirlea/harness/internal/hrnmcp"
+	"github.com/cristiangirlea/harness/internal/update"
 )
 
 func writeTokenFile(t *testing.T, content string) string {
@@ -150,5 +154,33 @@ func TestMCPHTTPBindsLocalhostAsTheLoopbackAddress(t *testing.T) {
 			ln.Close()
 			t.Errorf("%s was accepted", addr)
 		}
+	}
+}
+
+func TestMCPHTTPExitsCleanlyWhenAskedToStop(t *testing.T) {
+	token := strings.Repeat("c", 40)
+	ln, err := listenLoopback("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	done := make(chan error, 1)
+	go func() {
+		done <- serveMCPHTTP(context.Background(), hrnmcp.NewServer(t.TempDir()), ln, token, "w")
+	}()
+	if err := update.StopMCP(context.Background(), addr, writeTokenFile(t, token+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("a requested stop ended with %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server went on serving")
+	}
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		c.Close()
+		t.Error("the port still answers")
 	}
 }

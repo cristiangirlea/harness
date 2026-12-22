@@ -80,10 +80,25 @@ type releaseDoc struct {
 	} `json:"assets"`
 }
 
-// Fetch returns a checksum-verified binary path and release tag.
-// Trust the API's SHA256SUMS; never write mismatched bytes as an executable.
-func (s ReleaseSource) Fetch(ctx context.Context, dir string) (path, tag string, err error) {
-	api, client, goos, goarch := s.API, s.Client, s.GOOS, s.GOARCH
+// LatestTag names the newest release without downloading it.
+func (s ReleaseSource) LatestTag(ctx context.Context) (string, error) {
+	api, client := s.endpoint()
+	doc, err := s.latest(ctx, client, api)
+	return doc.TagName, err
+}
+
+func (s ReleaseSource) latest(ctx context.Context, client *http.Client, api string) (releaseDoc, error) {
+	var doc releaseDoc
+	body, err := s.get(ctx, client, api, "application/vnd.github+json", true)
+	if err != nil {
+		return doc, err
+	}
+	err = json.Unmarshal(body, &doc)
+	return doc, err
+}
+
+func (s ReleaseSource) endpoint() (api string, client *http.Client) {
+	api, client = s.API, s.Client
 	if api == "" {
 		api = LatestReleaseAPI
 	}
@@ -104,19 +119,22 @@ func (s ReleaseSource) Fetch(ctx context.Context, dir string) (path, tag string,
 		}
 		return nil
 	}
-	client = &checked
+	return api, &checked
+}
+
+// Fetch returns a checksum-verified binary path and release tag.
+// Trust the API's SHA256SUMS; never write mismatched bytes as an executable.
+func (s ReleaseSource) Fetch(ctx context.Context, dir string) (path, tag string, err error) {
+	goos, goarch := s.GOOS, s.GOARCH
+	api, client := s.endpoint()
 	if goos == "" {
 		goos = runtime.GOOS
 	}
 	if goarch == "" {
 		goarch = runtime.GOARCH
 	}
-	body, err := s.get(ctx, client, api, "application/vnd.github+json", true)
+	doc, err := s.latest(ctx, client, api)
 	if err != nil {
-		return "", "", fmt.Errorf("release: %w", err)
-	}
-	var doc releaseDoc
-	if err := json.Unmarshal(body, &doc); err != nil {
 		return "", "", fmt.Errorf("release: %w", err)
 	}
 	if doc.TagName == "" {
