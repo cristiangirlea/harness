@@ -186,7 +186,12 @@ func runGated(ctx context.Context, ws *Workspace, command string, timeout time.D
 	if strings.Contains(command, "-approved") || strings.Contains(command, "-script-b64") {
 		return ShellResult{}, fmt.Errorf(hrnRefused+"a command that names %s's -approved or -script-b64 flag could approve its own ask, and only a person approves one", GateName)
 	}
-	return gateRun(ctx, ws, command, timeout, env)
+	res, err := gateRun(ctx, ws, command, timeout, env)
+	if res.NotStarted {
+		// A timeout would read as a command the gate allowed.
+		return ShellResult{}, fmt.Errorf(gateCouldNot+", so the command did not run: %w", context.DeadlineExceeded)
+	}
+	return res, err
 }
 
 // RunGated runs an operator's command, such as a batch gate, in dir through the gate at path under
