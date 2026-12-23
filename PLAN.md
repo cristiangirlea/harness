@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-23: #1148, [offline exchange records](docs/run-records.md#offline-exchange-records)
+  bind each finding and response to a synthetic task pair (PR #1151). The journal keeps
+  metadata and digests. It omits submission text, anchors, evidence references and
+  serialized peer input. Replay requires the same approved fixtures and current grants.
+  Ordinary batches send no peer input. These tests establish no live worker isolation.
+- 2026-12-23: #1149, the two timeout tests select ordinary shell execution explicitly
+  after the verification flag was added (PR #1150). Their deadlines and assertions are unchanged.
 - 2026-12-23: #1143, `hrn batch verify` checks selected commits together in a disposable
   worktree before landing (PR #1145). A pass covers the recorded inputs and candidate tree.
   Rechecking requires a matching receipt and runs the check again. The preview leaves the
