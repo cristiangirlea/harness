@@ -297,6 +297,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-23: #979, [structured answers](docs/commands.md#structured-answers) allow
+  one correction on the same backend within the run's limits (PR #1155). A second
+  invalid answer ends the run with `invalid_output` and keeps the final text.
+  The schema applies to the worker. A configured batch retry starts a new run.
 - 2026-12-23: #1148, [offline exchange records](docs/run-records.md#offline-exchange-records)
   bind each finding and response to a synthetic task pair (PR #1151). The journal keeps
   metadata and digests. It omits submission text, anchors, evidence references and

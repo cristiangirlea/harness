@@ -7,6 +7,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- [Check the final JSON answer](docs/commands.md#structured-answers) with
+  `hrn run --output-schema FILE` or inline `output_schema` on MCP runs and batch
+  tasks. After one correction, a second invalid answer returns `invalid_output`.
+
 - [`hrn batch verify`](docs/batches.md#verify-selected-tasks-together) runs a trusted check
   on selected tasks together before merging. It leaves the checkout unchanged and saves a
   receipt for the combined tree.
