@@ -36,6 +36,39 @@ func cmdBatch(args []string) (int, error) {
 	return cmdBatchRun(args)
 }
 
+func cmdCooperate(args []string) (int, error) {
+	if len(args) == 2 && args[0] == "show" {
+		r, err := batch.Cooperation(args[1])
+		if err != nil {
+			return 1, err
+		}
+		return 0, json.NewEncoder(os.Stdout).Encode(r)
+	}
+	fs := flag.NewFlagSet("cooperate", flag.ContinueOnError)
+	var opt batch.VerifyOptions
+	fs.StringVar(&opt.Check, "check", "", "absolute path of an external check script")
+	fs.BoolVar(&opt.TrustedLocal, "trusted-local", false, "allow trusted local execution without a command gate")
+	fs.DurationVar(&opt.Timeout, "timeout", time.Minute, "deadline per check")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if fs.NArg() != 1 || !opt.TrustedLocal || !filepath.IsAbs(opt.Check) || opt.Timeout <= 0 {
+		return 2, errors.New("usage: hrn cooperate --trusted-local --check FILE [--timeout D] <pair.json>")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer cancel()
+	r, err := batch.Cooperate(ctx, fs.Arg(0), opt, nil)
+	if r.Batch.ID != "" {
+		if e := json.NewEncoder(os.Stdout).Encode(r); e != nil {
+			return 1, e
+		}
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
 func cmdBatchVerify(args []string) (int, error) {
 	fs := flag.NewFlagSet("batch verify", flag.ContinueOnError)
 	var opt batch.VerifyOptions

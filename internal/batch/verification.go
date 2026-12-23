@@ -82,7 +82,19 @@ func verificationBatch(id string) (Result, error) {
 
 // VerifyCombination checks a fresh detached candidate and publishes successful receipts under the merge lock.
 func VerifyCombination(ctx context.Context, id string, ids []string, opt VerifyOptions) (Verification, error) {
-	r, err := verificationBatch(id)
+	return verifyCombination(ctx, id, ids, opt, verificationBatch, nil)
+}
+
+type verificationGuard struct {
+	inputs    CombinationInputs
+	recipe    VerificationRecipe
+	notify    func(string)
+	authorize func() error
+}
+
+// A supervisor can verify provisional branches without publishing a passing batch first.
+func verifyCombination(ctx context.Context, id string, ids []string, opt VerifyOptions, load func(string) (Result, error), pinned *verificationGuard) (Verification, error) {
+	r, err := load(id)
 	if err != nil {
 		return Verification{}, err
 	}
@@ -115,10 +127,13 @@ func VerifyCombination(ctx context.Context, id string, ids []string, opt VerifyO
 			b.worktrees = append(b.worktrees, task.Worktree)
 		}
 	}
-	err = b.preview(ctx, r, ids, dir)
+	err = b.preview(ctx, r, ids, dir, pinned)
 	if err == nil && ctx.Err() == nil {
 		b.v.Stage = "revalidate"
-		current, loadErr := verificationBatch(id)
+		if pinned != nil {
+			pinned.notify("publish")
+		}
+		current, loadErr := load(id)
 		err = loadErr
 		if err == nil {
 			_, err = snapshotLocked(ctx, current, ids, func(now CombinationInputs) error {
@@ -127,6 +142,11 @@ func VerifyCombination(ctx context.Context, id string, ids []string, opt VerifyO
 				}
 				if err := ctx.Err(); err != nil {
 					return err
+				}
+				if pinned != nil {
+					if err := pinned.authorize(); err != nil {
+						return err
+					}
 				}
 				b.v.Stage = "complete"
 				b.v.Verdict = "passed"
@@ -175,7 +195,7 @@ func (b *verifier) publish(ctx context.Context) error {
 	return b.records.Link(temp, b.v.ID+".json")
 }
 
-func (b *verifier) preview(ctx context.Context, r Result, ids []string, dir string) (result error) {
+func (b *verifier) preview(ctx context.Context, r Result, ids []string, dir string, pinned *verificationGuard) (result error) {
 	v := &b.v
 	var err error
 	if b.opt.Timeout <= 0 || b.opt.Timeout > maxGateTimeout || b.opt.TrustedLocal == (b.opt.Policy != "") || !gitenv.SupportsNoLazyFetch() {
@@ -187,6 +207,10 @@ func (b *verifier) preview(ctx context.Context, r Result, ids []string, dir stri
 	v.Stage = "check inputs"
 	if v.Recipe, err = b.freeze(); err != nil {
 		return err
+	}
+	if pinned != nil && (v.Recipe != pinned.recipe || v.Inputs.Head != pinned.inputs.Base ||
+		v.Inputs.Destination != pinned.inputs.Destination || v.Inputs.Repository != pinned.inputs.Repository) {
+		return errors.New("verification recipe changed")
 	}
 	if b.gate != "" {
 		path, e := tools.FindGate(ctx, b.env, b.opt.Policy)
@@ -228,6 +252,9 @@ func (b *verifier) preview(ctx context.Context, r Result, ids []string, dir stri
 		return err
 	}
 	v.Stage = "candidate"
+	if pinned != nil {
+		pinned.notify("check")
+	}
 	if err := lease.matches(ctx, listing); err != nil {
 		return err
 	}
@@ -236,6 +263,11 @@ func (b *verifier) preview(ctx context.Context, r Result, ids []string, dir stri
 	}
 	if !b.unchanged() {
 		return errors.New("check inputs changed")
+	}
+	if pinned != nil {
+		if err := pinned.authorize(); err != nil {
+			return err
+		}
 	}
 	v.Stage = "check"
 	deadline, _ := ctx.Deadline()

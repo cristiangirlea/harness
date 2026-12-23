@@ -107,38 +107,42 @@ func Run(ctx context.Context, spec Spec, notify func(Event)) (Result, error) {
 	}
 
 	kept := &keptSlots{}
-	idx := make(chan int)
-	var wg sync.WaitGroup
-	for w := 0; w < spec.Parallel; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range idx {
-				tr := runTask(ctx, &spec, res.ID, kept, spec.Tasks[i], res.Tasks[i], root, base, flowWriter, notify,
-					func(tr TaskResult) error { return update(i, tr) })
-				k := spec.Tasks[i].RetryK
-				if k == 0 {
-					k = spec.RetryK
-				}
-				if k >= 2 && tr.Status == StatusFail && len(tr.Attempts) > 0 && failedGate(tr.Attempts[len(tr.Attempts)-1]) != nil && ctx.Err() == nil {
-					tr = runBestOfK(ctx, &spec, res.ID, kept, spec.Tasks[i], tr, root, base, flowWriter, notify, func(cur TaskResult) error { return update(i, cur) })
-				}
-				update(i, tr)
-				releaseIssue(ctx, issues[i], "batch "+res.ID+" task "+spec.Tasks[i].ID+" ended", notify, spec.Tasks[i].ID)
-			}
-		}()
-	}
-	for i := range spec.Tasks {
-		idx <- i
-	}
-	close(idx)
-	wg.Wait()
+	parallelTasks(len(spec.Tasks), spec.Parallel, func(i int) {
+		tr := runTask(ctx, &spec, res.ID, kept, spec.Tasks[i], res.Tasks[i], root, base, flowWriter, notify,
+			func(tr TaskResult) error { return update(i, tr) })
+		k := spec.Tasks[i].RetryK
+		if k == 0 {
+			k = spec.RetryK
+		}
+		if k >= 2 && tr.Status == StatusFail && len(tr.Attempts) > 0 && failedGate(tr.Attempts[len(tr.Attempts)-1]) != nil && ctx.Err() == nil {
+			tr = runBestOfK(ctx, &spec, res.ID, kept, spec.Tasks[i], tr, root, base, flowWriter, notify, func(cur TaskResult) error { return update(i, cur) })
+		}
+		update(i, tr)
+		releaseIssue(ctx, issues[i], "batch "+res.ID+" task "+spec.Tasks[i].ID+" ended", notify, spec.Tasks[i].ID)
+	})
 	res.Duration = time.Since(started)
 	if err := save(res); err != nil {
 		return res, fmt.Errorf("saving batch record: %w", err)
 	}
 	flowWriter.Emit(flow.Event{Step: BatchStep, Kind: flow.KindBatch, Status: batchStatus(res), Text: tally(res)})
 	return res, nil
+}
+
+func parallelTasks(count, limit int, run func(int)) {
+	idx := make(chan int)
+	var wg sync.WaitGroup
+	for range limit {
+		wg.Go(func() {
+			for i := range idx {
+				run(i)
+			}
+		})
+	}
+	for i := range count {
+		idx <- i
+	}
+	close(idx)
+	wg.Wait()
 }
 
 // takeIssues leases every task's issue before any task starts, so a refusal starts nothing.

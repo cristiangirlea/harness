@@ -116,7 +116,8 @@ type TaskResult struct {
 	Slot     int    `json:"slot,omitempty"` // the ws slot Worktree is; 0 for a fresh worktree
 	// BranchMade proves ownership; save it before waiting for a slot.
 	BranchMade bool             `json:"branch_made,omitempty"`
-	Commit     string           `json:"commit,omitempty"` // latest recorded task commit, including planner work
+	Imported   bool             `json:"imported,omitempty"` // The supervisor owns this exact tip without a worktree.
+	Commit     string           `json:"commit,omitempty"`   // latest recorded task commit, including planner work
 	Attempts   []Attempt        `json:"attempts"`
 	Plan       *PlanResult      `json:"plan,omitempty"`
 	Candidates []RetryCandidate `json:"candidates,omitempty"`

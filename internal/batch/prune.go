@@ -56,6 +56,20 @@ func WorktreesRemain(res Result) bool {
 				return true
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			if t.Imported {
+				// A prefix listing includes unrelated descendants after the import is removed.
+				out, err := gitOut(ctx, res.Dir, "for-each-ref", "--format=%(refname)", "--", ref)
+				cancel()
+				if err != nil {
+					return true
+				}
+				for line := range strings.SplitSeq(out, "\n") {
+					if line != "" && !strings.HasPrefix(line, ref+"/") {
+						return true
+					}
+				}
+				continue
+			}
 			_, err = gitOut(ctx, res.Dir, "show-ref", "--verify", "--quiet", "--", ref)
 			cancel()
 			if err == nil {

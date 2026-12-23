@@ -166,6 +166,12 @@ func (s *outputShape) check(v any) error {
 // encoding/json alone replaces lone surrogates and accepts repeated names.
 var surrogateEscape = regexp.MustCompile(`\\\\|\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[dD][89a-fA-F][0-9a-fA-F]{2}`)
 
+// ValidateJSON rejects ambiguous input before decoding a closed set of fields.
+func ValidateJSON(raw []byte) error {
+	_, err := outputJSON(raw)
+	return err
+}
+
 func outputJSON(raw []byte) (any, error) {
 	if !utf8.Valid(raw) || !json.Valid(raw) {
 		return nil, errors.New("expected one complete JSON value")

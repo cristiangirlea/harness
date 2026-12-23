@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/cristiangirlea/harness/internal/runlog"
@@ -86,6 +87,10 @@ func (j exchangeJournal) save(root *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
+	return publishExchange(root, name, data, len(j.Events) == 0 && j.Stopped == "")
+}
+
+func publishExchange(root *os.Root, name string, data []byte, create bool) error {
 	tmp := rand.Text() + ".partial"
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -96,7 +101,7 @@ func (j exchangeJournal) save(root *os.Root, name string) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if len(j.Events) == 0 && j.Stopped == "" {
+	if create {
 		err = root.Link(tmp, name)
 	} else {
 		err = root.Rename(tmp, name)
@@ -161,7 +166,7 @@ func (x exchange) apply(r exchangeRequest) (exchangeResult, error) {
 	if err != nil {
 		return empty, err
 	}
-	if j.Stopped != "" {
+	if j.Stopped != "" || x.committed != nil && !slices.Equal(*x.committed, j.Events) {
 		return empty, errExchange
 	}
 	stop := func(reason string) (exchangeResult, error) {
@@ -214,6 +219,9 @@ func (x exchange) apply(r exchangeRequest) (exchangeResult, error) {
 	}
 	if reason := x.stopped(); reason != "" {
 		return stop(reason)
+	}
+	if x.committed != nil {
+		*x.committed = slices.Clone(j.Events)
 	}
 	return result, nil
 }

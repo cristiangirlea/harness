@@ -419,6 +419,77 @@ fresh task owns its worktree and branch only when its `branch_made` says so (old
 lack the field and still load). Ctrl+C
 cancels running agents and skips the rest. Exit status is 1 unless every task passed.
 
+### Two-phase offline fixtures
+
+`hrn cooperate` tests whether a suggestion can prevent an incompatible pair of
+changes. It accepts exactly two built-in format fixtures. Each worker receives
+one input value, without tools, a checkout, native sessions or access to the
+other worker's output. No live backend is available. The supervisor reads Git,
+imports each result onto its own new `hrn/<id>` branch and runs the checks.
+The destination stays put. Use a disposable trusted project and a private
+`HRN_HOME` outside it. The external check runs with local privileges.
+
+For example, commit two top-level regular files named `producer` and `consumer`
+containing `A` and `AB` respectively, without newlines. Write this envelope
+outside the checkout. Supply a unique group ID, the local owner ID, the full
+clean HEAD commit, an absolute repository root and a Unix deadline within an hour.
+Replace the example deadline before running.
+
+```json
+{
+  "version": 1,
+  "group": {
+    "capability": "offline-pair-v1", "id": "delivery1", "owner": "local:tester",
+    "base": "FULL_COMMIT", "deadline": 0, "phase_seconds": 30, "sharing": true,
+    "batch": {
+      "dir": "/absolute/fixture",
+      "tasks": [
+        {"id":"send","issue":1,"backend":"fixture","send":true,"receive":true,
+         "path":"producer","propose":"B","offer":"B"},
+        {"id":"read","issue":2,"backend":"fixture","send":true,"receive":true,
+         "path":"consumer","propose":"AC","offer":""}
+      ]
+    }
+  }
+}
+```
+
+All fields are required. The envelope must fit in 16 KiB. Duplicate or extra
+fields, retries, planning, switching backends and implicit enrollment are
+unsupported. Keep the tasks nested so a plain batch reader rejects this file.
+Each positive issue number leases a synthetic task in the common Git directory
+through both phases and verification. These local numbers never claim GitHub issues.
+Both endpoints must authorize the fixture, sending and receiving even in the
+control run. Each worker phase has a shared limit of 1–300 seconds.
+
+Each file and proposal lists distinct uppercase ASCII letters. An offer is
+empty or one newly proposed letter. First both workers investigate at the
+pinned base with structured answers. Then the supervisor freezes the suggestions.
+In the second phase each worker sees its own investigation and only its
+addressed snapshot. A suggestion can retain a letter the worker planned to
+remove. It cannot introduce a new one. With `sharing: false`, both snapshots
+carry zero peer bytes.
+
+Save a trusted check outside the repository, for example in `delivery.sh`.
+
+```sh
+case "$(cat consumer)" in *"$(cat producer)"*) exit 0;; *) exit 1;; esac
+```
+
+```sh
+hrn cooperate --trusted-local --check "$PWD/delivery.sh" pair.json
+hrn cooperate show delivery1
+```
+
+The same [protected preview](#verify-selected-tasks-together) runs on each
+branch and then on both together. The timeout defaults to one minute per check.
+Repeat with a fresh ID and branch names at the same base with sharing disabled.
+The two individual checks still pass, but the consumer drops B and the combined
+check fails. A failed or interrupted group returns nonzero and keeps imported
+branches for inspection. Changing or removing the envelope withdraws permission
+at the next access. Never resume by replaying the command. Reconcile interrupted
+work against the private records and branch tips before starting a new group.
+
 ### Verify selected tasks together
 
 Two tasks can pass separately and still break a requirement when combined.
