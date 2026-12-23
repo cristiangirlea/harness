@@ -7,6 +7,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- [`hrn batch verify`](docs/batches.md#verify-selected-tasks-together) runs a trusted check
+  on selected tasks together before merging. It leaves the checkout unchanged and saves a
+  receipt for the combined tree.
 - `hrn version` and `hrn backends` say when a newer release exists, at a terminal only. They ask GitHub
   at most once a day; `HRN_NO_UPDATE_CHECK=1` turns it off
   ([commands](docs/commands.md#a-newer-release)).
