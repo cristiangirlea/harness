@@ -74,6 +74,7 @@ func runProperties(backends []any, defaultDir string) map[string]any {
 	mode := props["mode"].(map[string]any)
 	mode["description"] = mode["description"].(string) +
 		" Default readonly here. ask puts each write and command to you when this host supports elicitation, and denies it otherwise."
+	props["output_schema"] = map[string]any{"type": "object", "description": "Optional final answer schema (type, required, properties, items, enum). One repair allowed."}
 	props["prompt"] = str("The task, as you would brief an engineer.")
 	props["purpose"] = str("Optional declared purpose: review, debug, implement, refactor, test, research, plan, ops; otherwise a leading Purpose: category header is used.")
 	backend := map[string]any{"type": "string", "description": "Default: the backend preference, or api when credentials exist, otherwise claude; an enabled route for the prompt's purpose takes precedence."}
@@ -200,17 +201,21 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 		Annotations: &mcp.Annotations{ReadOnlyHint: mcp.Bool(false), OpenWorldHint: mcp.Bool(true)},
 		Handler: func(ctx context.Context, call mcp.Call) (mcp.CallResult, error) {
 			args, err := decode[struct {
-				Prompt           string `json:"prompt"`
-				Purpose          string `json:"purpose,omitempty"`
-				Backend          string `json:"backend"`
-				Account          string `json:"account,omitempty"`
-				Dir              string `json:"dir"`
-				ContinueRunID    string `json:"continue_run_id"`
-				Fresh            *bool  `json:"fresh,omitempty"`
-				RetrievalRefresh bool   `json:"retrieval_refresh,omitempty"`
+				OutputSchema     json.RawMessage `json:"output_schema,omitempty"`
+				Prompt           string          `json:"prompt"`
+				Purpose          string          `json:"purpose,omitempty"`
+				Backend          string          `json:"backend"`
+				Account          string          `json:"account,omitempty"`
+				Dir              string          `json:"dir"`
+				ContinueRunID    string          `json:"continue_run_id"`
+				Fresh            *bool           `json:"fresh,omitempty"`
+				RetrievalRefresh bool            `json:"retrieval_refresh,omitempty"`
 				agent.Options
 			}](call.Arguments)
 			if err != nil {
+				return mcp.CallResult{}, err
+			}
+			if err := agent.ValidateOutputSchema(args.OutputSchema); err != nil {
 				return mcp.CallResult{}, err
 			}
 			if strings.TrimSpace(args.Prompt) == "" {
@@ -370,7 +375,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 			if err := agent.CheckCompactWindow(args.Backend, args.CompactWindow); err != nil {
 				return mcp.CallResult{}, err
 			}
-			task := agent.Task{Prompt: args.Prompt, Purpose: args.Purpose, Dir: dir, Options: args.Options, Knowledge: remote.SearcherFromEnv}
+			task := agent.Task{OutputSchema: args.OutputSchema, Prompt: args.Prompt, Purpose: args.Purpose, Dir: dir, Options: args.Options, Knowledge: remote.SearcherFromEnv}
 			turnDefault := resolve.ApplyTurnDefault(&task, args.Backend)
 			if task.MCP, err = mcp.ConfigPaths(args.MCP); err != nil {
 				return mcp.CallResult{}, err
@@ -507,6 +512,7 @@ func runTool(defaultDir string, allowDangerous bool) mcp.Tool {
 				notes = append(notes, issue.Notes[seen:]...)
 			}
 			res.Error, res.Final = printableFlow(res.Error), printableFlow(res.Final)
+			res.Answer = printableInput(res.Answer)
 			structured["result"] = res
 			body := res.Final
 			if res.Status != agent.StatusOK {
@@ -612,6 +618,8 @@ func showTool() mcp.Tool {
 				return mcp.CallResult{}, fmt.Errorf("run %s: %w", args.RunID, err)
 			}
 			rec.Result.Error, rec.Result.Final = printableFlow(rec.Result.Error), printableFlow(rec.Result.Final)
+			rec.Result.Answer = printableInput(rec.Result.Answer)
+			rec.Task.OutputSchema = printableInput(rec.Task.OutputSchema)
 			var b strings.Builder
 			fmt.Fprintf(&b, "%s\n%s · %s · mode %s%s\n\n", tools.OneLine(rec.Task.Prompt, 200), rec.Backend, rec.Task.Dir, rec.Task.Mode, continues(rec))
 			if rec.RecordError != "" {
@@ -770,11 +778,24 @@ func printableJSONValue(value any) any {
 		}
 	case map[string]any:
 		out := make(map[string]any, len(v))
-		for _, key := range slices.Sorted(maps.Keys(v)) {
-			// Keys that differ only in filtered characters must not merge and hide an argument.
-			k := printableFlow(key)
+		// Reserve unchanged names so a filtered key cannot displace them.
+		var changed []string
+		for key, field := range v {
+			if printableFlow(key) == key {
+				out[key] = printableJSONValue(field)
+			} else {
+				changed = append(changed, key)
+			}
+		}
+		slices.Sort(changed)
+		// Each collision adds one bounded number, never a growing chain of replacement characters.
+		next := make(map[string]int)
+		for _, key := range changed {
+			base := printableFlow(key)
+			k := base
 			for _, taken := out[k]; taken; _, taken = out[k] {
-				k += "�"
+				next[base]++
+				k = fmt.Sprintf("%s�%d", base, next[base])
 			}
 			out[k] = printableJSONValue(v[key])
 		}

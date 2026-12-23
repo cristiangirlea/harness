@@ -104,7 +104,8 @@ const (
 	StatusBudget   Status = "budget"  // a cost or token ceiling was reached
 	StatusCanceled Status = "canceled"
 	// StatusLimited reports a CLI subscription limit.
-	StatusLimited Status = "limited"
+	StatusLimited       Status = "limited"
+	StatusInvalidOutput Status = "invalid_output"
 )
 
 // EffortLevels contains case-sensitive effort names.

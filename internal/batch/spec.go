@@ -59,10 +59,11 @@ const (
 const DefaultParallel = 4
 
 type Task struct {
-	ID      string `json:"id,omitempty"` // branch hrn/<id> (and worktree .hrn/worktrees/<id> when fresh); default t1, t2, ...
-	Prompt  string `json:"prompt"`
-	Purpose string `json:"purpose,omitempty"`
-	Backend string `json:"backend,omitempty"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	ID           string          `json:"id,omitempty"` // branch hrn/<id> (and worktree .hrn/worktrees/<id> when fresh); default t1, t2, ...
+	Prompt       string          `json:"prompt"`
+	Purpose      string          `json:"purpose,omitempty"`
+	Backend      string          `json:"backend,omitempty"`
 	// Options inherit zero limits; task switches can only enable.
 	agent.Options
 	Gate        []string       `json:"gate,omitempty"`
@@ -325,6 +326,9 @@ func (s *Spec) normalize() error {
 		}
 		if t.Purpose == "" {
 			t.Purpose = purpose.Declared(t.Prompt)
+		}
+		if err := agent.ValidateOutputSchema(t.OutputSchema); err != nil {
+			return fmt.Errorf("task %s: %w", t.ID, err)
 		}
 		if err := agent.ValidateOptions(t.Options.Over(s.Options)); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)

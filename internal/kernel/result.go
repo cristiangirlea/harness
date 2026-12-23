@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"time"
@@ -26,7 +27,14 @@ type ToolStat struct {
 	ResultBytes int `json:"result_bytes,omitempty"`
 }
 
+type OutputValidation struct {
+	Valid  bool     `json:"valid"`
+	Errors []string `json:"errors,omitempty"`
+}
+
 type Result struct {
+	Answer                json.RawMessage     `json:"answer,omitempty"`
+	Validation            *OutputValidation   `json:"validation,omitempty"`
 	RefusalFlags          []RefusalFlag       `json:"refusal_flags,omitempty"`
 	ToolStats             map[string]ToolStat `json:"tool_stats,omitempty"`
 	Evidence              []Evidence          `json:"evidence,omitempty"`
@@ -73,12 +81,8 @@ type Result struct {
 	GateStop bool `json:"-"`
 }
 
-// ModelTokens counts each model token once. Missing/unknown semantics are not zero.
-func (r Result) ModelTokens() (int64, bool, bool) {
-	if r.ValidateUsage() != nil {
-		return 0, false, false
-	}
-	semantics, status := "", ""
+// InputAccounting falls back to known adapter conventions for older reports.
+func (r Result) InputAccounting() (semantics, status string) {
 	if r.Usage != nil {
 		semantics, status = r.Usage.InputSemantics, r.Usage.Status
 	} else if r.InputTokens+r.OutputTokens+r.CacheRead+r.CacheWrite > 0 {
@@ -90,6 +94,15 @@ func (r Result) ModelTokens() (int64, bool, bool) {
 			semantics = "exclusive_cache"
 		}
 	}
+	return semantics, status
+}
+
+// ModelTokens counts each model token once. Missing/unknown semantics are not zero.
+func (r Result) ModelTokens() (int64, bool, bool) {
+	if r.ValidateUsage() != nil {
+		return 0, false, false
+	}
+	semantics, status := r.InputAccounting()
 	if r.InputTokens < 0 || r.OutputTokens < 0 || r.CacheRead < 0 || r.CacheWrite < 0 {
 		return 0, false, false
 	}

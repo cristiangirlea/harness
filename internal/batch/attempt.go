@@ -548,6 +548,7 @@ func (s *taskRun) attempts(route taskRoute) taskEnd {
 			s.progress(cur)
 		}
 		at := task
+		at.OutputSchema = s.t.OutputSchema
 		if at.Lean == nil && agent.AppliesLean(b) {
 			at.Lean = agent.Bool(true) // lean by default in a batch
 		}

@@ -118,7 +118,7 @@ Unknown arguments to `run`, `runs`, `show`, `flow`, `batch`, `batch_show` and `b
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `run` | `prompt`, `purpose`, `backend`, `account` (a declared account on the selected CLI backend), `model`, `dir`, `mode`, `max_turns`, `effort`, `mcp`, `parse_check`, `command_gate`, `no_instructions`, `no_context_edits`, `mask_tool_results`, `lean`, `skills`, `compact_window`, `append_system_prompt`, `no_skills`, `retrieval`, `retrieval_tenant`, `retrieval_project`, `retrieval_revision`, `retrieval_version`, `allow_dangerous` (with `--allow-dangerous-runs` only), `inherit_env`, `egress` (a list of host names; see [Egress allowlist](permissions.md#egress-allowlist-advisory)), `continue_run_id`, `retrieval_refresh` (with `continue_run_id`), `fresh` (with `continue_run_id`: `true` starts a new session with a hand-over; omitted defaults to fresh when codex continues codex, and `false` resumes the session; see [backends](backends.md#a-fresh-hand-over)), `timeout`, `max_cost_usd`, `task_budget`, `no_switch`, `wait_limit` (a duration such as `"2h"`: when every eligible backend is limited, block until the soonest remembered reset within it, reporting the wait as progress), `issue`, `take_over` (see [Issue leases](workspaces.md#issue-leases)) | Blocks until the task finishes: final answer, summary line (status, tokens, cost, duration) and run id. Tool calls stream back as progress. A run carried on at a usage limit answers with the run that carried it on, and `limited_run_id`. An issue another run holds is refused as a tool error naming the holder. |
+| `run` | `prompt`, `output_schema`, `purpose`, `backend`, `account` (a declared account on the selected CLI backend), `model`, `dir`, `mode`, `max_turns`, `effort`, `mcp`, `parse_check`, `command_gate`, `no_instructions`, `no_context_edits`, `mask_tool_results`, `lean`, `skills`, `compact_window`, `append_system_prompt`, `no_skills`, `retrieval`, `retrieval_tenant`, `retrieval_project`, `retrieval_revision`, `retrieval_version`, `allow_dangerous` (with `--allow-dangerous-runs` only), `inherit_env`, `egress` (a list of host names; see [Egress allowlist](permissions.md#egress-allowlist-advisory)), `continue_run_id`, `retrieval_refresh` (with `continue_run_id`), `fresh` (with `continue_run_id`: `true` starts a new session with a hand-over; omitted defaults to fresh when codex continues codex, and `false` resumes the session; see [backends](backends.md#a-fresh-hand-over)), `timeout`, `max_cost_usd`, `task_budget`, `no_switch`, `wait_limit` (a duration such as `"2h"`: when every eligible backend is limited, block until the soonest remembered reset within it, reporting the wait as progress), `issue`, `take_over` (see [Issue leases](workspaces.md#issue-leases)) | Blocks until the task finishes: final answer, summary line (status, tokens, cost, duration) and run id. Tool calls stream back as progress. A run carried on at a usage limit answers with the run that carried it on, and `limited_run_id`. An issue another run holds is refused as a tool error naming the holder. |
 | `runs` | `limit` | Recent runs, newest first. |
 | `show` | `run_id`, `events` | Task, event transcript and result of one run. |
 | `flow` | `id`, `level` | A run or batch execution tree with recorded reasons and next steps; level defaults to `technical` (`simple`, `technical` or `debug`). Text over 64 KiB is cut, and then the structured tree is left out with `truncated: true`; use a lower level or `hrn flow --json`. |
@@ -130,6 +130,14 @@ Unknown arguments to `run`, `runs`, `show`, `flow`, `batch`, `batch_show` and `b
 | `remote_status` | `tenant_id`, `project_id`, `job_id` | Current job state and result. |
 | `remote_events` | `tenant_id`, `project_id`, `job_id`, optional `after` | Up to 100 events after a durable event ID. |
 | `remote_cancel` | `tenant_id`, `project_id`, `job_id` | Request job cancellation. |
+
+Pass `output_schema` as an inline object on `run` or on an individual
+`batch` task. For example, `{"type":"array","items":{"type":"string"}}`
+asks for a list of strings. See [Structured answers](commands.md#structured-answers)
+for the supported subset and limits. Unknown keywords are refused before launch.
+For `run`, `structuredContent.result.answer` contains the checked value alongside
+`final` and `validation`. After one unsuccessful repair the tool returns an error
+with status `invalid_output` and the last text. The usual response size limit applies.
 
 The `run` tool's `backend` enum contains only enabled registered names, in preference
 order, when the server starts. Restart the server to refresh the advertised enum
@@ -189,7 +197,9 @@ result, event text, tool names and tool-call arguments in `show` (run replay), a
 errors in the `batch` and `batch_merge` results replace terminal control characters
 (C0 except newline and tab, DEL and C1) with U+FFFD, using the same filter as batch
 summary errors and attempt notes. Structured results filter the corresponding fields too, including the run
-result in `show`. Tool-call arguments filter nested string values and object keys;
+result in `show`. Tool-call arguments, parsed answers and displayed output schemas
+filter nested string values and object keys. Validation uses the original data.
+For tool-call arguments,
 invalid JSON becomes a filtered JSON string. Multiline bodies retain newlines and tabs;
 saved records are unchanged. Tool names in `run` progress are collapsed to one line
 and truncated at 80 characters.

@@ -244,6 +244,46 @@ pinned run and its version. Continue on the pin's backend, start a fresh run, or
 continue with retrieval off to hand the transcript over (see
 [Continuing a run](backends.md#continuing-a-run)).
 
+### Structured answers
+
+Use `hrn run --output-schema verdict.json --json "Review the patch"` to
+check the final answer. For example, save this schema as `verdict.json`.
+
+```json
+{"type":"object","required":["verdict"],"properties":{"verdict":{"enum":["pass","fail"]}}}
+```
+
+A batch task accepts the same object inline as `output_schema`. It applies to
+the task's answer before `expect` or gates. A planner still writes its usual plan.
+The schema is sent to the backend and saved with the task. Keep secrets out of it.
+
+The schema must be a JSON object of at most 16 KiB. Only these keywords work.
+
+- `type` names one of `object`, `array`, `string`, `number`, `integer`, `boolean` or `null`.
+- `properties` maps names to schemas. Extra properties are allowed.
+  `required` lists distinct names that must be present. Both apply only to objects.
+- `items` gives one schema for every array element.
+- `enum` lists one or more JSON values. Numbers compare by value.
+
+Unknown keywords anywhere in a schema stop the run before dispatch.
+Both schema and answer allow 32 levels of nesting, unique object names,
+valid Unicode and decimal exponents that fit a signed 32-bit integer.
+
+The final text must fit in 1 MiB and contain either a complete JSON value
+or one triple-backtick block labelled `json`, with fences on separate lines.
+On failure hrn asks the same backend to correct the answer once, within the
+run's deadline and remaining enforced budgets. The api loop keeps the conversation
+and disables tools for the repair. A CLI reuses or forks its returned session
+when possible. Otherwise it receives the schema and up to 16 KiB of the previous
+answer. CLI permissions still apply. The correction request asks the CLI to skip
+tools, which does not guarantee that it will.
+
+Read `result.answer` from the last JSONL result after checking for status `ok`.
+A second invalid answer gives `invalid_output` and exit code 1. A timeout,
+exhausted budget or backend failure retains its own status. Each configured
+batch retry starts another run with its own validation. Omitting the schema
+keeps the usual free-text behavior.
+
 ### Declared purpose
 
 `hrn run --purpose CATEGORY` declares what a run is for: `review`, `debug`,

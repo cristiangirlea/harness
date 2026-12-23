@@ -701,7 +701,7 @@ func (c *CarryOn) plan() error {
 		return fmt.Errorf("carrying run %s on %s: %w", c.req.RunID, c.To, err)
 	}
 	c.Plan = plan
-	c.Task = agent.Task{Prompt: fmt.Sprintf(carryOnPrompt, c.From), Purpose: c.prev.Purpose, Dir: plan.Dir, Options: c.prev.Options, Approve: c.prev.Approve}
+	c.Task = agent.Task{OutputSchema: c.prev.OutputSchema, Prompt: fmt.Sprintf(carryOnPrompt, c.From), Purpose: c.prev.Purpose, Dir: plan.Dir, Options: c.prev.Options, Approve: c.prev.Approve}
 	c.Task.Model = plan.Model
 	plan.ApplyRetrieval(&c.Task.Options)
 	return nil
