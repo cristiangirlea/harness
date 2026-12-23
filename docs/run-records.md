@@ -457,6 +457,62 @@ records an inconclusive result and preserves the preview in either case.
 confirmed. A later preview never takes over a leftover directory. A receipt is
 historical evidence, valid only for its recorded inputs and tree.
 
+## Offline exchange records
+
+The internal batch tests replay findings between two synthetic tasks. Ordinary
+batches never create an exchange, launch a peer or pass findings to a model.
+A trusted supervisor supplies the batch owner ID, batch ID, repository ID, full
+base commit, deadline and two distinct task and run identities. Each attempt
+has a generation, backend and explicit grants for sending, receiving and using
+that backend. The supervisor must approve both routes and the exact synthetic
+inputs, including evidence references at that revision.
+
+For example, the producer can submit this investigation finding.
+
+```json
+{"version":1,"id":"suggest","kind":"suggestion","summary":"Keep format B","anchor":"src/consumer.go","evidence":["event-b"]}
+```
+
+Only the consumer can answer suggestion 1 once it appears in its delivered
+snapshot. The supervisor binds the response to that snapshot and attempt.
+
+```json
+{"version":1,"id":"answer","suggestion":1,"decision":"adopted","reason":"Consumer accepts both formats","evidence":["test-b"]}
+```
+
+Each task can submit four findings per phase. A submission is at most 4 KiB
+and its summary or reason at most 512 UTF-8 bytes. Only `observation` may omit
+evidence. A `failed_approach`, `patch_summary` or `suggestion` requires one or
+two opaque references. Responses can include up to two references. All findings
+are advisory. Text never establishes who sent it or whether a check passed.
+
+Freezing fixes the investigation notes for each recipient in sequence order.
+A delivery includes whole entries that fit within 4 KiB including metadata,
+a separate omitted count and a digest bound to the scope and recipient.
+Disabling sharing delivers zero bytes, including on retries. Implementation
+findings are visible only to the batch owner. A suggestion stays `unresolved` after delivery until
+one `adopted` or `declined` response. Neither decision changes ownership.
+
+The supervisor stores a version 1 journal under
+`$HRN_HOME/exchanges/<sha256-of-batch-id>.json` in a private record home.
+A per-batch lease protects atomic replacement. The supervisor syncs the file
+before publication and the directory after publication on Unix. On Windows,
+directory sync is unavailable. Recovery there covers process interruption
+and assumes the filesystem retained the published name after power loss.
+Sequence numbers, routing,
+decisions and digests survive restart. The journal omits submission text,
+anchors, evidence references and serialized peer input. Replay requires the
+same approved fixtures and current grants. An exact retry returns the earlier
+acknowledgement marked as repeated. Replay starts no work. Ignore uncommitted
+partial files. A missing or unreadable journal requires reconciliation.
+
+At each access the supervisor checks for expiry, replacement of either attempt
+and revoked grants. These conditions, cancellation, closure or unavailable
+committed fixtures stop the group. No further payloads can be read from a
+stopped group. A recipient may still have a copy of earlier input. The digest
+detects accidental corruption. The store assumes a trusted supervisor and
+private storage. These offline tests establish no isolation between live workers.
+
 ## Plugin calls
 
 `hrn plugin call` records `backend: plugin` in `task.json` and `result.json` after a successful
