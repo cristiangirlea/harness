@@ -18,6 +18,26 @@ import (
 	"github.com/cristiangirlea/harness/internal/ws"
 )
 
+func TestCooperateRejectsOtherEntrypoints(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	path := filepath.Join(home, "pair.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"group":{"batch":{"tasks":[{"prompt":"offline"}]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := cmdBatch([]string{path}); code != 2 || err == nil {
+		t.Fatal(code, err)
+	}
+	for _, args := range [][]string{{path}, {"--trusted-local", "--check", path, path}, {"show", "legacy"}, {"--check", path, path}} {
+		if code, err := cmdCooperate(args); code == 0 || err == nil {
+			t.Fatal(code, err)
+		}
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
+	}
+}
+
 func TestBatchMergeRunsAutomaticGCOnlyWhenEnabled(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {

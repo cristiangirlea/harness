@@ -35,11 +35,13 @@ type exchangeAccess struct {
 // The supervisor supplies only approved synthetic fixtures, including their evidence,
 // keyed by scope, attempt, phase and the digest of the entire submission.
 type exchange struct {
-	scope    exchangeScope
-	current  func() exchangeAccess
-	lookup   func(exchangeScope, exchangeMember, string, string) []byte
-	evidence func(scope exchangeScope, actor exchangeMember, phase, submissionDigest, ref string) string
-	now      func() time.Time
+	// A live pair must see exactly its last acknowledged event prefix.
+	committed *[]exchangeEvent
+	scope     exchangeScope
+	current   func() exchangeAccess
+	lookup    func(exchangeScope, exchangeMember, string, string) []byte
+	evidence  func(scope exchangeScope, actor exchangeMember, phase, submissionDigest, ref string) string
+	now       func() time.Time
 }
 
 type exchangeRequest struct {

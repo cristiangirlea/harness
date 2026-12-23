@@ -468,7 +468,8 @@ historical evidence, valid only for its recorded inputs and tree.
 
 ## Offline exchange records
 
-The internal batch tests replay findings between two synthetic tasks. Ordinary
+[Two-phase offline fixtures](batches.md#two-phase-offline-fixtures) use the
+same journal as the internal tests. Ordinary
 batches never create an exchange, launch a peer or pass findings to a model.
 A trusted supervisor supplies the batch owner ID, batch ID, repository ID, full
 base commit, deadline and two distinct task and run identities. Each attempt
@@ -521,6 +522,20 @@ committed fixtures stop the group. No further payloads can be read from a
 stopped group. A recipient may still have a copy of earlier input. The digest
 detects accidental corruption. The store assumes a trusted supervisor and
 private storage. These offline tests establish no isolation between live workers.
+
+For `hrn cooperate`, the ordinary batch record tracks branch ownership and
+stays running until the group finishes. The `imported` task flag records a
+branch without a worktree. Cleanup retains checked-out and moved tips.
+Only a successful group marks its
+tasks passing. Its private journal has two siblings, `.json.flow` for phase and
+check events and `.json.result` for the terminal report with a digest prefix.
+Keep these with the journal and the referenced verification receipts.
+`hrn cooperate show <id>` prints a private JSON report for its local owner. The report
+includes the batch, snapshot digests, peer byte and omission counts in task
+order, decisions by suggestion sequence, and check receipts in execution order.
+An older batch has no such report. A historical pass needs all three original
+receipts. Use `hrn batch verify` for a fresh verdict. A report never authorizes
+a merge or restores access to the transient inputs.
 
 ## Plugin calls
 

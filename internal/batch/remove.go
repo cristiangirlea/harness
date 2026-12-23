@@ -123,7 +123,7 @@ func removeTaskClaim(res Result, tr TaskResult) (bool, error) {
 
 // Only BranchMade proves slotless ownership; legacy records cannot.
 func branchOnly(tr TaskResult) bool {
-	return tr.Slot != 0 || (tr.Worktree == "" && tr.Status == StatusRunning && tr.BranchMade)
+	return tr.Slot != 0 || (tr.Worktree == "" && (tr.Status == StatusRunning || tr.Imported) && tr.BranchMade)
 }
 
 // Paths precede creation; only BranchMade proves ownership.
@@ -174,6 +174,14 @@ func removeSlotBranch(root string, tr TaskResult) error {
 	}
 	if _, err := gitOut(ctx, root, "show-ref", "--verify", "--quiet", "--", ref); err != nil {
 		return nil // gone already
+	}
+	if tr.Imported {
+		if tr.Branch != "hrn/"+tr.ID || !fullObjectID.MatchString(tr.Commit) {
+			return errors.New("missing import identity")
+		}
+		// A moved or reused branch belongs to its new holder.
+		_, err = gitOut(ctx, root, "update-ref", "--no-deref", "-d", ref, tr.Commit)
+		return err
 	}
 	_, err = gitOut(ctx, root, "branch", "-D", "--", tr.Branch)
 	return err

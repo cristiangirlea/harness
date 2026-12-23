@@ -98,6 +98,9 @@ Usage:
                                  directory); allow_dangerous is refused unless --allow-dangerous-runs is given;
                                  --http serves Streamable HTTP at /mcp on a loopback address instead, to clients
                                  sending "Authorization: Bearer" with the token in --token-file
+  hrn cooperate --trusted-local --check FILE <pair.json>
+                                 run two offline format fixtures and check their combination
+  hrn cooperate show <id>         read the private historical report
   hrn batch [flags] <tasks.json>  run tasks in parallel, each in its own git worktree, with gates and retries
   hrn batch show [--json] <id>    reprint a batch's table, while it runs or afterwards
   hrn batch diff <id> <task-id>   what one task changed, as a diff on stdout
@@ -279,6 +282,8 @@ func main() {
 		err = cmdGateTools(os.Args[2:])
 	case "mcp":
 		err = cmdMCP(os.Args[2:])
+	case "cooperate":
+		code, err = cmdCooperate(os.Args[2:])
 	case "batch":
 		code, err = cmdBatch(os.Args[2:])
 	case "eval":
