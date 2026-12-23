@@ -274,15 +274,28 @@ func TestVerifyCombinationRefusesDirtyDestinationsAndIncludesNoChangeTasks(t *te
 	}
 }
 
+func testPreviewLease(t *testing.T) *previewLease {
+	t.Helper()
+	// Production resolves the record home first. Windows temp paths may use short names.
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := newPreviewLease(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.close)
+	if !lease.valid() {
+		t.Fatal("invalid starting lease")
+	}
+	return lease
+}
+
 func TestVerificationLeasePreservesUnownedTargets(t *testing.T) {
 	for _, bad := range []string{"root", "outside", "replaced", "lease", "redirected"} {
 		t.Run(bad, func(t *testing.T) {
-			parent := t.TempDir()
-			lease, err := newPreviewLease(parent)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer lease.close()
+			lease := testPreviewLease(t)
 			target := lease.work
 			outside := t.TempDir()
 			switch bad {
@@ -294,6 +307,7 @@ func TestVerificationLeasePreservesUnownedTargets(t *testing.T) {
 				if err := os.Rename(target, target+"-original"); err != nil {
 					t.Fatal(err)
 				}
+				var err error
 				if bad == "replaced" {
 					err = os.Mkdir(target, 0700)
 				} else if runtime.GOOS == "windows" {
@@ -457,14 +471,10 @@ func TestVerifyCombinationChecksLiveBatchAndTree(t *testing.T) {
 }
 
 func TestVerificationLeaseRejectsNonFiles(t *testing.T) {
-	lease, err := newPreviewLease(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lease.close()
+	lease := testPreviewLease(t)
 	for _, header := range []string{"120000 blob ", "160000 commit "} {
 		if err := lease.matches(t.Context(), header+strings.Repeat("a", 40)+"\tlink\x00"); err == nil || err.Error() != "unsupported tree entry" {
-			t.Fatal("unsupported entry accepted")
+			t.Fatalf("expected unsupported tree entry, got %v", err)
 		}
 	}
 }
