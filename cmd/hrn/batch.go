@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,9 +29,40 @@ func cmdBatch(args []string) (int, error) {
 			return cmdBatchDiff(args[1:])
 		case "merge":
 			return cmdBatchMerge(args[1:])
+		case "verify":
+			return cmdBatchVerify(args[1:])
 		}
 	}
 	return cmdBatchRun(args)
+}
+
+func cmdBatchVerify(args []string) (int, error) {
+	fs := flag.NewFlagSet("batch verify", flag.ContinueOnError)
+	var opt batch.VerifyOptions
+	fs.StringVar(&opt.Check, "check", "", "absolute path of an external check script")
+	fs.BoolVar(&opt.TrustedLocal, "trusted-local", false, "allow trusted local execution without a command gate")
+	fs.StringVar(&opt.Policy, "policy", "", "absolute path of the command gate policy")
+	fs.DurationVar(&opt.Timeout, "timeout", 15*time.Minute, "total preview deadline")
+	fs.StringVar(&opt.Recheck, "recheck", "", "require a matching prior pass")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if fs.NArg() < 2 || opt.Check == "" || opt.TrustedLocal == (opt.Policy != "") || opt.Timeout <= 0 {
+		return 2, errors.New("usage: hrn batch verify --check FILE (--trusted-local | --policy FILE) [--timeout D] [--recheck ID] <batch-id> <task-id>...")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer cancel()
+	v, err := batch.VerifyCombination(ctx, fs.Arg(0), fs.Args()[1:], opt)
+	if v.ID == "" {
+		return 1, err
+	}
+	if e := json.NewEncoder(os.Stdout).Encode(v); e != nil {
+		return 1, e
+	}
+	if err != nil || v.Verdict != "passed" {
+		return 1, fmt.Errorf("batch verification %s at %s", v.Verdict, v.Stage)
+	}
+	return 0, nil
 }
 
 // Distinguish usage errors (2) from record-loading failures (1).

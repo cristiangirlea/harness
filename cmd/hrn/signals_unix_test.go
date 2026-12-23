@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
+	"github.com/cristiangirlea/harness/internal/batch"
 )
 
 type signalBackend struct{}
@@ -73,5 +76,48 @@ func TestRunContextEndsOnTerminationSignals(t *testing.T) {
 				t.Fatal("run context did not end on the signal")
 			}
 		})
+	}
+}
+
+func TestHelperBatchVerifyHangup(t *testing.T) {
+	if os.Getenv("HRN_HANGUP_CHECK") == "" {
+		return
+	}
+	code, _ := cmdBatchVerify([]string{"--trusted-local", "--check", os.Getenv("HRN_HANGUP_CHECK"), os.Getenv("HRN_HANGUP_BATCH"), "one"})
+	os.Exit(code)
+}
+
+func TestBatchVerifyHangup(t *testing.T) {
+	r := batchMergeFixture(t, false, "one")
+	ready := filepath.Join(t.TempDir(), "running")
+	check := filepath.Join(t.TempDir(), "check.sh")
+	if err := os.WriteFile(check, []byte("echo ready > '"+ready+"'; sleep 15"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperBatchVerifyHangup$")
+	cmd.Env = append(os.Environ(), "HRN_HANGUP_CHECK="+check, "HRN_HANGUP_BATCH="+r.ID)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("check never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	var v batch.Verification
+	if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 1 || json.Unmarshal(out.Bytes(), &v) != nil || v.Verdict != "canceled" || v.Cleanup != "removed" {
+		t.Fatalf("hangup %v %s", err, out.String())
 	}
 }

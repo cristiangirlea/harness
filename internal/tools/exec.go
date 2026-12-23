@@ -39,10 +39,13 @@ var waitShell = (*exec.Cmd).Wait
 
 func runShell(ctx context.Context, dir, command string, timeout time.Duration, env []string, capture bool) (ShellResult, error) {
 	_, argv := Shell()
-	return runArgv(ctx, dir, argv(command), timeout, env, capture, StartTree)
+	return runArgv(ctx, dir, argv(command), timeout, env, capture, StartTree, false)
 }
 
-func runArgv(ctx context.Context, dir string, parts []string, timeout time.Duration, env []string, capture bool, start func(*exec.Cmd) (*Tree, error)) (ShellResult, error) {
+// ErrVerificationChildren keeps disposable files intact when process exit is uncertain.
+var ErrVerificationChildren = errors.New("verification process tree did not confirm exit")
+
+func runArgv(ctx context.Context, dir string, parts []string, timeout time.Duration, env []string, capture bool, start func(*exec.Cmd) (*Tree, error), verify bool) (ShellResult, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -71,6 +74,12 @@ func runArgv(ctx context.Context, dir string, parts []string, timeout time.Durat
 
 	err = waitShell(cmd)
 	res := ShellResult{Output: out.String(), OutputCut: out.fullDropped, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	if verify && (!tree.Contained() || tree.Kill() != nil || tree.WaitGone(5*time.Second) != nil) {
+		return res, ErrVerificationChildren
+	}
+	if verify && errors.Is(err, exec.ErrWaitDelay) {
+		return res, ErrWait
+	}
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil, errors.Is(err, exec.ErrWaitDelay):

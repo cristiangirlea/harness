@@ -123,6 +123,28 @@ func TestBatchMergeFixtureSavesClaimedRecord(t *testing.T) {
 }
 
 func batchMergeCLI(t *testing.T, args ...string) (int, string, error) {
+	return captureBatchCommand(t, cmdBatchMerge, args...)
+}
+
+func TestBatchVerifyPreviewsWithoutMovingTheCheckout(t *testing.T) {
+	r := batchMergeFixture(t, false, "one", "two")
+	check := filepath.Join(t.TempDir(), "check.sh")
+	if err := os.WriteFile(check, []byte("test -f one.txt && test -f two.txt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, err := captureBatchCommand(t, cmdBatch, "verify", "--trusted-local", "--check", check, r.ID, "two", "one")
+	var v batch.Verification
+	if code != 0 || err != nil || json.Unmarshal([]byte(out), &v) != nil || v.Verdict != "passed" || v.Tree == "" || batchMergeGit(t, r.Dir, "rev-parse", "HEAD") != r.Base {
+		t.Fatalf("preview %d %q %v", code, out, err)
+	}
+	for _, args := range [][]string{{"verify", "--check", check, r.ID, "one"}, {"verify", "--trusted-local", r.ID, "one"}, {"verify", "--trusted-local", "--check", check, r.ID}, {"verify", "--squash", r.ID, "one"}, {"verify", "--trusted-local", "--check", check, "--policy", check, r.ID, "one"}} {
+		if code, _ := cmdBatch(args); code != 2 {
+			t.Fatalf("usage %v: %d", args, code)
+		}
+	}
+}
+
+func captureBatchCommand(t *testing.T, command func([]string) (int, error), args ...string) (int, string, error) {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -131,7 +153,7 @@ func batchMergeCLI(t *testing.T, args ...string) (int, string, error) {
 	old := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
-	code, runErr := cmdBatchMerge(args)
+	code, runErr := command(args)
 	_ = w.Close()
 	out, err := io.ReadAll(r)
 	_ = r.Close()

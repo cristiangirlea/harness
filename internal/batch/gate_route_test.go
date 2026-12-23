@@ -55,7 +55,7 @@ func fakeCommandGate(args []string) int {
 		fs.String("agent", "", "")
 		fs.String("run-id", "", "")
 		policy := fs.String("policy", "", "")
-		if fs.Parse(args[1:]) != nil || len(fs.Args()) != 1 {
+		if fs.Parse(args[1:]) != nil {
 			return 121
 		}
 		// Like the real gate, it runs nothing without its policy.
@@ -65,7 +65,16 @@ func fakeCommandGate(args []string) int {
 			return 125
 		}
 		_ = os.WriteFile(filepath.Join(dir, "policy.seen"), seen, 0o644)
-		script := fs.Args()[0]
+		_, argv := tools.Shell()
+		var script string
+		switch {
+		case len(fs.Args()) == 1:
+			script = fs.Args()[0]
+		case len(fs.Args()) == 3 && slices.Equal(fs.Args(), argv(fs.Args()[2])):
+			script = fs.Args()[2]
+		default:
+			return 121
+		}
 		switch script {
 		case "fake-cannot":
 			fmt.Fprintln(os.Stderr, "adanext-exec: could not contain the command")

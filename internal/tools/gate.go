@@ -204,6 +204,48 @@ func RunGated(ctx context.Context, path, policy, policySum, dir, runDir, command
 	return res, err
 }
 
+// RunVerification pins the shell and requires process cleanup before retiring a preview.
+func RunVerification(ctx context.Context, path, policy, policySum, dir, runID, runner, command string, timeout time.Duration, env []string) (ShellResult, error) {
+	shell, argv := Shell()
+	parts := argv(command)
+	if !filepath.IsAbs(runner) || parts[0] != runner || (shell != "bash" && shell != "sh") {
+		return ShellResult{}, errors.New("verification shell changed")
+	}
+	if path == "" && policy == "" && policySum == "" {
+		return runArgv(ctx, dir, parts, timeout, env, false, StartTree, true)
+	}
+	if path == "" || policy == "" {
+		return ShellResult{}, errors.New("missing verification gate or policy")
+	}
+	if sum, err := GatePolicySum(policy); err != nil || sum != policySum {
+		return ShellResult{}, errors.New(gatePolicyMoved)
+	}
+	// Check the script as written, then let run judge the exact argv too. A shell name alone
+	// lets the gate choose a different binary.
+	request, err := json.Marshal(map[string]string{"version": GateProtocol, "shell": shell, "script": command})
+	if err != nil {
+		return ShellResult{}, err
+	}
+	answer, _, err := askGate(ctx, path, policy, env, request)
+	if err != nil || answer.Version != GateProtocol || answer.Decision != "allow" {
+		return ShellResult{}, errors.New("verification script not allowed")
+	}
+	if sum, err := GatePolicySum(policy); err != nil || sum != policySum {
+		return ShellResult{}, errors.New(gatePolicyMoved)
+	}
+	args := []string{path, "run", "--agent", "hrn", "--policy", policy, "--timeout", timeout.String(), "--run-id", runID, "--"}
+	res, err := runArgv(ctx, dir, append(args, parts...), timeout+gateGrace, env, false, startGateTree, true)
+	// The gate supervises a separate group. A Go crash can also exit 2. Neither that
+	// nor a broker failure (120) proves the check and its children stopped.
+	if err != nil || ctx.Err() != nil || res.TimedOut || res.ExitCode < 0 || res.ExitCode == 2 || res.ExitCode == 120 || res.ExitCode > 127 {
+		return res, errors.Join(ErrVerificationChildren, err)
+	}
+	if res.ExitCode >= 121 {
+		return res, errors.New("gate did not confirm a check result")
+	}
+	return res, nil
+}
+
 // gateRefusal is the gate's refusal of a command it judged; said is the gate's message.
 type gateRefusal struct{ said string }
 
@@ -227,7 +269,7 @@ func gateRun(ctx context.Context, ws *Workspace, command string, timeout time.Du
 	}
 	argv = append(argv, "--", command)
 	started := time.Now()
-	res, err := runArgv(ctx, ws.Root, argv, backstop, env, ws.ShapeTools, startGateTree)
+	res, err := runArgv(ctx, ws.Root, argv, backstop, env, ws.ShapeTools, startGateTree, false)
 	if err != nil {
 		if errors.Is(err, ErrWait) {
 			return res, err
