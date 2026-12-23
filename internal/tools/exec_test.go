@@ -91,7 +91,7 @@ func TestATimeoutThatPassesBeforeTheStartIsATimeout(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		return StartTree(cmd)
 	}
-	res, err := runArgv(context.Background(), t.TempDir(), argv("echo ran"), time.Millisecond, nil, false, slow)
+	res, err := runArgv(context.Background(), t.TempDir(), argv("echo ran"), time.Millisecond, nil, false, slow, false)
 	if err != nil || !res.TimedOut || res.ExitCode != -1 {
 		t.Fatalf("res=%+v err=%v, want a timeout", res, err)
 	}
@@ -106,7 +106,7 @@ func TestAStartThatFailsAfterTheTimeoutIsStillAStartFailure(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		return StartTree(cmd)
 	}
-	res, err := runArgv(context.Background(), t.TempDir(), []string{missing}, time.Millisecond, nil, false, slow)
+	res, err := runArgv(context.Background(), t.TempDir(), []string{missing}, time.Millisecond, nil, false, slow, false)
 	if err == nil || res.TimedOut {
 		t.Fatalf("res=%+v err=%v, want the missing program reported", res, err)
 	}
