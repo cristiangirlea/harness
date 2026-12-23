@@ -297,6 +297,9 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-23: #1139, the internal batch snapshot records the destination and selected task tips
+  in spec order under the merge lock (PR #1140). Callers compare snapshots with `Equal` to detect
+  changed inputs. The snapshot alone says nothing about whether the changes work together.
 - 2026-12-22: #1135, `hrn update --restart-mcp` waits for the running calls of a shared server (PR #1137).
   It asks the same server again every 2 seconds instead of queueing the stop there, so a server that is
   replaced meanwhile is left alone. A live parent process counts as a supervisor and gets 90 seconds to
