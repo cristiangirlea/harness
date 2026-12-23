@@ -74,6 +74,41 @@ A batch attempt that retried its backend after an infrastructure error carries `
 the delay it waited first (`"5s"`); it is omitted otherwise, and in older records. A run's
 `task.json` keeps `wait_limit` when it was set.
 
+The internal `batch.SnapshotCombination` helper reads an already authorized batch and
+its local Git refs under the batch merge lock. Its version 1 return value looks like this.
+
+```json
+{
+  "version": 1,
+  "batch": "batch-1",
+  "owner": "local",
+  "root": "/work/app",
+  "repository": "/work/app/.git",
+  "base": "1111111111111111111111111111111111111111",
+  "destination": "refs/heads/main",
+  "head": "2222222222222222222222222222222222222222",
+  "tasks": [
+    {"id":"send","ref":"refs/heads/hrn/send","tip":"3333333333333333333333333333333333333333"},
+    {"id":"read","ref":"refs/heads/hrn/read","tip":"1111111111111111111111111111111111111111"}
+  ]
+}
+```
+
+Keep the resolved checkout and common Git directory private. Select at least one
+distinct passed task. The result follows batch order. Each ordinary `hrn/<id>` branch
+needs a recorded ownership claim and must still point at its recorded commit.
+Here `read` made no commit, so its branch must still point at the batch base.
+Legacy ownership and alternate candidate branches are unsupported. The destination
+must be a clean local branch. Untracked files count unless ignored. The check refuses
+`assume-unchanged` and `skip-worktree` entries because they can hide edits.
+Ancestry uses the recorded parents without local grafts or replacement refs. As with other
+batch Git operations, keep submodule worktrees outside the check.
+
+The lock coordinates batch merges only. External Git writers can change these inputs.
+Reload the authorized batch, capture again and use `Equal` against the previous value.
+Treat a read failure or mismatch as stale. This helper writes no batch fields and
+issues no verdict about a combined tree.
+
 A batch task with a [plan stage](batches.md#a-plan-stage) has an optional `plan` record
 with the planner backend, `run_id`, run `result`, plan `commit`, locked `files`, any
 changed `protected` paths and any `error`. The plan commit becomes the base for its
