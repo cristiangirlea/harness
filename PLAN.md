@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-23: #1158, [two-phase offline fixtures](docs/batches.md#two-phase-offline-fixtures)
+  wait for both investigations before freezing suggestions (PR #1159). Only
+  the supervisor imports the results. It checks each branch and their combination
+  with the same script. A historical pass requires all three original receipts.
+  Run the checks again for a current verdict. This command supports only offline fixtures.
 - 2026-12-23: #979, [structured answers](docs/commands.md#structured-answers) allow
   one correction on the same backend within the run's limits (PR #1155). A second
   invalid answer ends the run with `invalid_output` and keeps the final text.

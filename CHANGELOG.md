@@ -7,6 +7,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- [`hrn cooperate`](docs/batches.md#two-phase-offline-fixtures) runs two offline
+  fixtures with or without suggestions and checks their changes separately and
+  together. `hrn cooperate show` reads the private historical report.
 - [Check the final JSON answer](docs/commands.md#structured-answers) with
   `hrn run --output-schema FILE` or inline `output_schema` on MCP runs and batch
   tasks. After one correction, a second invalid answer returns `invalid_output`.
