@@ -80,6 +80,10 @@ func combinationTasks(res Result, ids []string) ([]CombinationTask, error) {
 // SnapshotCombination reads an authorized batch's Git inputs without running checks or merging.
 // Callers must reload the batch and compare again before relying on an earlier snapshot.
 func SnapshotCombination(ctx context.Context, res Result, ids []string) (CombinationInputs, error) {
+	return snapshotLocked(ctx, res, ids, nil)
+}
+
+func snapshotLocked(ctx context.Context, res Result, ids []string, publish func(CombinationInputs) error) (CombinationInputs, error) {
 	var empty CombinationInputs
 	if err := ctx.Err(); err != nil {
 		return empty, err
@@ -130,6 +134,11 @@ func SnapshotCombination(ctx context.Context, res Result, ids []string) (Combina
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
+	}
+	if publish != nil {
+		if err := publish(s); err != nil {
+			return empty, err
+		}
 	}
 	return s, nil
 }

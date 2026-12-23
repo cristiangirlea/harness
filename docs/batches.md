@@ -417,6 +417,68 @@ fresh task owns its worktree and branch only when its `branch_made` says so (old
 lack the field and still load). Ctrl+C
 cancels running agents and skips the rest. Exit status is 1 unless every task passed.
 
+### Verify selected tasks together
+
+Two tasks can pass separately and still break a requirement when combined.
+Run a preview before deciding whether to merge. Supply a saved local batch ID,
+one or more distinct task IDs, and one trusted check file outside the repository
+and task worktrees. For example, save this as `$HOME/checks/delivery.sh` for a
+project whose producer writes a format letter and whose consumer lists the
+formats it accepts.
+
+```sh
+set -eu
+format=$(cat producer)
+accepted=$(cat consumer)
+case "$format" in A|B) ;; *) exit 1 ;; esac
+case "$accepted" in *"$format"*) exit 0 ;; *) exit 1 ;; esac
+```
+
+```sh
+hrn batch verify --trusted-local --check "$HOME/checks/delivery.sh" --timeout 5m \
+  20260922-164137-1a216b send read
+```
+
+Choose exactly one execution mode. `--trusted-local` authorizes the check to run
+as you. Use `--policy /absolute/path/to/policy.json` instead to route it through
+[the command gate](permissions.md) with the receipt ID as the audit run ID.
+The policy must allow both the script as written and the exact shell invocation
+with its absolute executable path. If either is refused, there is no local
+fallback. Both modes require a trusted host, toolchain and foreground check.
+Neither provides OS isolation. Do not use this command for untrusted execution
+or checks that detach processes. Running project code gives it the check's
+permissions, including access to the user's files. Keep the verifier and its
+dependencies under operator control.
+
+The file is a nonempty UTF-8 shell command of at most 16 KiB, passed as text to
+Bash or sh. Use absolute paths for the check and policy. Run from a trusted
+environment. Only path, home, system and temporary directory settings are passed
+through, with the C locale. The total deadline defaults to 15 minutes and is
+limited to 24 hours. Use Git 2.44 or later and a private record home outside
+the checkout.
+
+Harness takes a [Git snapshot](run-records.md#run-records) and merges the exact
+commits in batch order in a detached worktree with its own local Git metadata.
+The source object store supplies objects. No source refs, worktree registration
+or destination files are updated. The preview uses ordinary non-squash merges
+without custom Git configuration. A conflict names the first step that could
+not merge. It does not assign fault.
+
+The check runs in the candidate directory without a `.git` entry. Use a
+read-only check of regular files. Symlinks, submodules, checkout conversions
+that change blob bytes, and generated files left in the candidate prevent a
+pass. Harness compares the files with the candidate tree before and after the
+check. It also checks the verifier inputs and takes a fresh snapshot under
+the merge lock. Other Git writers can still change a branch afterwards.
+
+The command prints a private [JSON receipt](run-records.md#batch-verification-receipts)
+and exits zero only for `passed`. Exit 1 means no pass and exit 2 indicates a
+usage error. Add `--recheck RECEIPT_ID` to the same command to require a matching
+prior pass, including the tree, checks and timeout. This builds and tests a new
+candidate and issues a new receipt. A changed input requires a new explicit
+preview without that option. No preview merges, pushes or approves a change.
+Check the actual revision again after landing.
+
 ### Reading and landing the work
 
 ```

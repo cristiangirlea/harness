@@ -428,6 +428,34 @@ batch running even when the batch record itself is over an hour old, and a runni
 gate has the batch save its record again every ten minutes. See
 [watch states](watch.md) for the display and Ada behaviour.
 
+## Batch verification receipts
+
+Each authorized [batch preview](batches.md#verify-selected-tasks-together) writes
+a new private `$HRN_HOME/verifications/<id>.json` file. Keep this directory on a
+filesystem with hard links. A complete file is linked once without replacing an
+existing receipt. Keep the record home private. Anyone with write access could
+alter the evidence. Receipts are independent of batch pruning and can be removed
+by their owner when no longer needed.
+
+Version 1 includes the receipt ID, optional previous ID (`recheck`), Git snapshot
+(`inputs`), and `recipe` with merge strategy, deadline in nanoseconds and SHA-256
+digests of the check text, shell, Git, environment and optional policy and gate.
+`tree` identifies the candidate when available. `stage` identifies where the
+preview stopped. `conflict` names a task when Git reported unmerged entries.
+`check_exit` is absent without a confirmed exit. `check_duration_ns` measures
+execution and `output_sha256` hashes the bounded output captured by the runner.
+The receipt omits command text, environment values and raw output.
+
+The verdict is `passed`, `failed` for an ordinary failing check, `conflict`,
+`canceled` or `inconclusive`. A timeout, missing evidence, policy denial, reserved
+exit code (121 or higher), changed input or uncertain cleanup cannot pass.
+Gate exits 2 and 120 can indicate a crash or a failure to stop children. Harness
+records an inconclusive result and preserves the preview in either case.
+`cleanup` is `not_started`, `removed` or `preserved`. Inspect the private
+`preserved` path if the original lease or directory identity could not be
+confirmed. A later preview never takes over a leftover directory. A receipt is
+historical evidence, valid only for its recorded inputs and tree.
+
 ## Plugin calls
 
 `hrn plugin call` records `backend: plugin` in `task.json` and `result.json` after a successful
