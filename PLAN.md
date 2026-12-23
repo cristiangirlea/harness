@@ -297,6 +297,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-23: #1143, `hrn batch verify` checks selected commits together in a disposable
+  worktree before landing (PR #1145). A pass covers the recorded inputs and candidate tree.
+  Rechecking requires a matching receipt and runs the check again. The preview leaves the
+  destination alone. The landed revision still needs its own checks.
 - 2026-12-23: #1139, the internal batch snapshot records the destination and selected task tips
   in spec order under the merge lock (PR #1140). Callers compare snapshots with `Equal` to detect
   changed inputs. The snapshot alone says nothing about whether the changes work together.
