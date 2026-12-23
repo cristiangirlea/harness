@@ -162,7 +162,7 @@ func TestAfterCarriesALimitedRunOnToItsPartner(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	standIn(t, true, true)
 	approved := false
-	prev := agent.Task{Prompt: "fix the bug", Dir: t.TempDir(),
+	prev := agent.Task{OutputSchema: []byte(`{"type":"object"}`), Prompt: "fix the bug", Dir: t.TempDir(),
 		Options: agent.Options{Mode: agent.ModeYolo, Model: "gpt-5.5", Timeout: agent.Duration(time.Minute)},
 		Approve: func(agent.ApprovalRequest) bool { approved = true; return true }}
 	id := limitedRun(t, prev)
@@ -177,6 +177,9 @@ func TestAfterCarriesALimitedRunOnToItsPartner(t *testing.T) {
 	}
 	if next.To != "claude" || next.From != "codex" {
 		t.Errorf("from %s to %s, want codex to claude", next.From, next.To)
+	}
+	if string(next.Task.OutputSchema) != string(prev.OutputSchema) {
+		t.Error("carry-on lost the output schema")
 	}
 	if next.Task.Mode != agent.ModeYolo || next.Task.Timeout != prev.Timeout {
 		t.Errorf("options not carried over: %+v", next.Task.Options)

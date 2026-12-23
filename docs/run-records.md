@@ -324,10 +324,19 @@ home cannot be resolved, record operations fail; set `HRN_HOME` to a usable dire
   given before the prompt (see [Continuing a run](backends.md#continuing-a-run)), or for
   a fresh hand-over the brief built from the earlier run's record
   ([A fresh hand-over](backends.md#a-fresh-hand-over))
-- `result.json` — status (`ok|error|refused|max_turns|timeout|budget|canceled|limited`), final answer, turns,
+- `result.json` — status (`ok|error|refused|max_turns|timeout|budget|canceled|limited|invalid_output`), final answer, turns,
   tokens, cache, cost (`cost_is_estimate` for the api backend), duration, the
   claude, codex or agy `session` id, and for a `limited` run `limit_resets` when the limit
   lifts and `limit_model` when the message names a model
+
+For [structured answers](commands.md#structured-answers), `task.json` includes the
+inline `output_schema`. The result keeps the last answer text in `final`.
+Once checked, `validation.valid` says whether it passed and `validation.errors`
+lists the first error from each failed answer, including a failure corrected
+on the second try. A passing result includes the JSON value in `answer`, even
+when that value is `null`. Two failures give `invalid_output` without `answer`.
+The repair shares the run ID, event stream, turn count and usage totals.
+These fields are optional on older runs and runs without a schema.
 
 `result.json` includes `recovery_required: true` when a durable api operation needs
 reconciliation before it can resume; the field is omitted otherwise.

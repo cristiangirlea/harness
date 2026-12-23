@@ -176,6 +176,8 @@ Run flags:
                        (task, outcome, changed files, gate results) instead of resuming or forking its session
       --retrieval-refresh  with --continue: refresh a moved retrieval pin on a fresh hand-over
       --resume         with --continue: resume or fork the saved session rather than the codex fresh default
+      --output-schema FILE
+                       Validate the final JSON answer against the schema in FILE, with one repair.
       --purpose CATEGORY
                        review | debug | implement | refactor | test | research | plan | ops
       --timeout D      stop the run after D (e.g. 20m)
@@ -338,6 +340,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	}
 	fs.BoolVar(&jsonOut, "json", false, "")
 	fs.BoolVar(&thinking, "thinking", false, "")
+	outputFile := fs.String("output-schema", "", "JSON schema for the final answer")
 	account := fs.String("account", "", "named account for the selected backend")
 	continueID := fs.String("continue", "", "")
 	fresh := fs.Bool("fresh", false, "")
@@ -359,6 +362,21 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	var schema json.RawMessage
+	if set["output-schema"] {
+		f, err := os.Open(*outputFile)
+		if err != nil {
+			return 2, fmt.Errorf("run: --output-schema: %w", err)
+		}
+		schema, err = io.ReadAll(io.LimitReader(f, agent.MaxOutputSchemaBytes+1))
+		f.Close()
+		if err != nil {
+			return 2, fmt.Errorf("run: --output-schema: %w", err)
+		}
+		if err := agent.ValidateOutputSchema(schema); err != nil {
+			return 2, fmt.Errorf("run: --output-schema: %w", err)
+		}
+	}
 	if set["account"] && *account == "" {
 		return 2, errors.New("run: --account wants an account name")
 	}
@@ -518,7 +536,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	if *declared == "" {
 		*declared = purpose.Inherited(plan.Prev.Task.Purpose, plan.Prev.Task.Prompt)
 	}
-	task := agent.Task{Prompt: prompt, Purpose: *declared, Dir: absDir, Options: opts, Knowledge: remote.SearcherFromEnv}
+	task := agent.Task{OutputSchema: schema, Prompt: prompt, Purpose: *declared, Dir: absDir, Options: opts, Knowledge: remote.SearcherFromEnv}
 	turnDefault := resolve.ApplyTurnDefault(&task, backend)
 	if task.MCP, err = mcp.ConfigPaths(opts.MCP); err != nil {
 		return 2, err

@@ -133,6 +133,10 @@ How to work:
 - When the task is done, reply with a short summary of what changed and how you verified it. If you could not finish, say what is blocking.`
 
 func (b *APIBackend) Run(ctx context.Context, task Task, emit func(Event)) Result {
+	return b.run(ctx, task, emit, nil)
+}
+
+func (b *APIBackend) run(ctx context.Context, task Task, emit func(Event), shape *outputShape) Result {
 	started := time.Now()
 	ctx, cancel := withTimeout(ctx, task)
 	defer cancel()
@@ -585,7 +589,16 @@ func (b *APIBackend) Run(ctx context.Context, task Task, emit func(Event)) Resul
 		case "tool_use":
 		default:
 			res.Status = StatusOK
-			res.Final = strings.TrimSpace(text)
+			res.Final = text
+			if shape == nil {
+				res.Final = strings.TrimSpace(text)
+			}
+			if repair := shape.validate(&res); repair != "" {
+				emit(Event{Time: time.Now(), Kind: EventInfo, Text: "repairing invalid JSON answer"})
+				req.Messages = append(req.Messages, apiMessage{Role: "user", Content: []block{{"type": "text", "text": repair}}})
+				req.Tools = nil
+				return nil
+			}
 			if durable != nil {
 				durable.checkpoint.Finished = true
 				if err := durable.persist(ctx, "finished", req, res); err != nil {
@@ -629,6 +642,9 @@ func (b *APIBackend) Run(ctx context.Context, task Task, emit func(Event)) Resul
 			return *result
 		}
 		if msg.StopReason == "tool_use" {
+			if res.Validation != nil {
+				return fail(StatusError, errors.New("unexpected tool call during output repair"))
+			}
 			if result := toolsPhase(msg, calls); result != nil {
 				return *result
 			}

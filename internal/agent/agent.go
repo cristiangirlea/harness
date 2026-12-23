@@ -57,6 +57,8 @@ const (
 	StatusLimited   = kernel.StatusLimited
 )
 
+const StatusInvalidOutput = kernel.StatusInvalidOutput
+
 type Result = kernel.Result
 type RefusalFlag = kernel.RefusalFlag
 
@@ -139,6 +141,13 @@ func Run(ctx context.Context, b Backend, task Task, emit func(Event)) Result {
 		emit(Event{Time: time.Now(), Kind: EventError, Text: ErrGuardedWait.Error()})
 		return Result{Backend: b.Name(), Status: StatusRefused, Error: ErrGuardedWait.Error()}
 	}
+	shape, err := parseOutputSchema(task.OutputSchema)
+	if err != nil {
+		return Result{Backend: b.Name(), Status: StatusError, Error: err.Error(), StartRefusal: true}
+	}
+	if shape != nil && task.Durable != nil {
+		return Result{Backend: b.Name(), Status: StatusError, Error: "output_schema is unsupported on durable jobs", StartRefusal: true}
+	}
 	prepared, state, err := prepareRetrieval(ctx, b.Name(), task)
 	if err != nil {
 		var r retrievalRefusal
@@ -187,7 +196,7 @@ func Run(ctx context.Context, b Backend, task Task, emit func(Event)) Result {
 	if state != nil {
 		observe(Event{Time: time.Now(), Kind: EventInfo, Text: fmt.Sprintf("retrieval: mode=%s replayed=%t failure=%s", state.Mode, state.Replayed, state.Failure)})
 	}
-	res := b.Run(ctx, task, observe)
+	res := runForAnswer(ctx, b, task, observe, shape)
 	res.Retrieval = state
 	if state != nil && state.Packet != nil {
 		for _, entry := range state.Packet.Entries {

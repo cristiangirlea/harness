@@ -10,10 +10,11 @@ import (
 )
 
 type Task struct {
-	NoThinking bool                               `json:"no_thinking,omitempty"`
-	NoTools    bool                               `json:"no_tools,omitempty"`
-	MaxTokens  int                                `json:"max_tokens,omitempty"`
-	Knowledge  func() (retrieval.Searcher, error) `json:"-"`
+	OutputSchema json.RawMessage                    `json:"output_schema,omitempty"`
+	NoThinking   bool                               `json:"no_thinking,omitempty"`
+	NoTools      bool                               `json:"no_tools,omitempty"`
+	MaxTokens    int                                `json:"max_tokens,omitempty"`
+	Knowledge    func() (retrieval.Searcher, error) `json:"-"`
 
 	Account         string            `json:"account,omitempty"`
 	AccountHome     string            `json:"-"`
