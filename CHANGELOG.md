@@ -26,6 +26,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- `hrn update --file` installs an edited build over another edited build of the same commit again.
+  Since the first release tag the two counted as the same, and backups carried the whole module
+  version in their name instead of the short commit ([commands](docs/commands.md#hrn-update)).
+- `hrn update` restarts only the watch of the user who runs it. Run with more rights, as under `sudo`,
+  it stopped another user's watch and started it again as root; that watch is now left running and
+  reported. A watch that ended during the update is not started again
+  ([commands](docs/commands.md#hrn-update)).
 - `hrn update` without a flag no longer replaces a newer build, such as one of `main`, with the newest
   release. It leaves that copy alone and says how to get another build; `--ref`, `--file` and
   `--rollback` still go back ([commands](docs/commands.md#hrn-update)).

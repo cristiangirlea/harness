@@ -297,6 +297,13 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-24: #1128, `hrn update` restarts a watch only when it is the user's own (PR #1163). Another
+  user's watch is left running and reported without changing the exit code, since the update did what
+  it could. The processes are listed after the download or build and again right before the stop: a
+  build takes minutes, and a pid can be reused.
+- 2026-12-24: #1125, `hrn update` reads the commit and `+dirty` from every pseudo-version form (PR
+  #1162), so two edited builds made after a tag are compared by their bytes again. An edited build
+  made exactly on a tag (`v0.4.0+dirty`) no longer counts as the release.
 - 2026-12-23: #1158, [two-phase offline fixtures](docs/batches.md#two-phase-offline-fixtures)
   wait for both investigations before freezing suggestions (PR #1159). Only
   the supervisor imports the results. It checks each branch and their combination
