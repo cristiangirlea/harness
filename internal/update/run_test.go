@@ -631,11 +631,16 @@ func TestSameBytesComparesWholeFilesAndRejectsUnreadablePaths(t *testing.T) {
 }
 
 func TestRunInstallsADirtyBuildOverAnotherDirtyBuildOfTheSameCommit(t *testing.T) {
-	for _, marker := range []string{"new build", "OLD"} {
-		t.Run(marker, func(t *testing.T) {
-			const dirty = "hrn 0.2.0 (go1.26.4, a0e5d2f12345, modified)"
+	for _, tc := range []struct{ marker, dirty string }{
+		{"new build", "hrn 0.2.0 (go1.26.4, a0e5d2f12345, modified)"},
+		{"OLD", "hrn 0.2.0 (go1.26.4, a0e5d2f12345, modified)"},
+		{"after a tag", "hrn 0.4.0 (go1.27.5, v0.4.1-0.20261222103426-a0e5d2f12345+dirty)"},
+		{"on a tag", "hrn 0.4.0 (go1.27.5, v0.4.0+dirty, a0e5d2f12345)"},
+	} {
+		t.Run(tc.marker, func(t *testing.T) {
+			dirty := tc.dirty
 			s := newSite(t)
-			fakeHrn(t, s.candidate, marker)
+			fakeHrn(t, s.candidate, tc.marker)
 			s.versionMap = map[string]string{s.a: dirty, s.b: dirty, s.candidate: dirty}
 			s.version = fakeVersion(t, s.versionMap)
 			code, err := s.run(s.options())
@@ -646,6 +651,9 @@ func TestRunInstallsADirtyBuildOverAnotherDirtyBuildOfTheSameCommit(t *testing.T
 			for _, target := range []string{s.a, s.b} {
 				if !sameFile(t, target, s.candidate) {
 					t.Errorf("%s was not replaced", target)
+				}
+				if backups, _ := Backups(target); len(backups) != 1 || !strings.HasPrefix(filepath.Base(backups[0]), "hrn-a0e5d2f12345-2") {
+					t.Errorf("backups beside %s: %v", target, backups)
 				}
 			}
 		})
