@@ -18,6 +18,11 @@ func TestParseVersionLineReadsWhatHrnVersionPrints(t *testing.T) {
 		{"hrn 0.2.0 (go1.26.4, v0.1.0)", "0.2.0", "v0.1.0", "", false},
 		{"hrn 0.2.0 (go1.26.4, v0.0.0-20260923070935-6fe88a3546b8)", "0.2.0", "v0.0.0-20260923070935-6fe88a3546b8", "6fe88a3546b8", false},
 		{"hrn 0.2.0 (go1.26.4, v0.0.0-20260923070935-6fe88a3546b8+dirty)", "0.2.0", "v0.0.0-20260923070935-6fe88a3546b8+dirty", "6fe88a3546b8", true},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0.20261222103426-a9a5335c47ff)", "0.4.0", "v0.4.1-0.20261222103426-a9a5335c47ff", "a9a5335c47ff", false},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0.20261222103426-a9a5335c47ff+dirty)", "0.4.0", "v0.4.1-0.20261222103426-a9a5335c47ff+dirty", "a9a5335c47ff", true},
+		{"hrn 0.5.0 (go1.27.5, v0.5.0-rc.1.0.20261222103426-a9a5335c47ff+dirty)", "0.5.0", "v0.5.0-rc.1.0.20261222103426-a9a5335c47ff+dirty", "a9a5335c47ff", true},
+		{"hrn 0.4.0 (go1.27.5, v0.4.0+dirty, 1c78563ee27d)", "0.4.0", "v0.4.0+dirty", "1c78563ee27d", true},
+		{"hrn 0.5.0 (go1.27.5, v0.5.0-rc.20261222103426-a9a5335c47ff)", "0.5.0", "v0.5.0-rc.20261222103426-a9a5335c47ff", "", false},
 		{"hrn 0.2.0 (go1.26.4)", "0.2.0", "", "", false},
 		{"hrn 0.2.0 (go1.26.4, a0e5d2f12345)\nmore output\n", "0.2.0", "", "a0e5d2f12345", false},
 	} {
@@ -62,7 +67,9 @@ func TestSameBuildComparesTheCommitOrTheModuleVersion(t *testing.T) {
 		{"hrn 0.2.0 (go1.26.4, v0.1.0)", "hrn 0.2.0 (go1.26.4, v0.2.0)", false},
 		// A pseudo-version names the commit a checkout build was stamped with.
 		{"hrn 0.2.0 (go1.26.4, v0.0.0-20260923070935-6fe88a3546b8)", "hrn 0.2.0 (go1.26.4, 6fe88a3546b8)", true},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0.20261222103426-a9a5335c47ff)", "hrn 0.4.0 (go1.27.5, a9a5335c47ff)", true},
 		// The same commit with and without edits is not the same build.
+		{"hrn 0.4.0 (go1.27.5, v0.4.0+dirty, 1c78563ee27d)", "hrn 0.4.0 (go1.27.5, v0.4.0, 1c78563ee27d)", false},
 		{"hrn 0.2.0 (go1.26.4, a0e5d2f12345, modified)", "hrn 0.2.0 (go1.26.4, a0e5d2f12345)", false},
 		// Two builds without any stamp: only the whole line can tell.
 		{"hrn 0.2.0 (go1.26.4)", "hrn 0.2.0 (go1.26.4)", true},
@@ -80,6 +87,7 @@ func TestShortNamesTheBuildForABackupFile(t *testing.T) {
 		{"hrn 0.2.0 (go1.26.4, a0e5d2f12345, modified)", "a0e5d2f12345"},
 		{"hrn 0.2.0 (go1.26.4, v0.1.0)", "v0.1.0"},
 		{"hrn 0.2.0 (go1.26.4, v0.0.0-20260923070935-6fe88a3546b8+dirty)", "6fe88a3546b8"},
+		{"hrn 0.4.0 (go1.27.5, v0.4.1-0.20261222103426-a9a5335c47ff+dirty)", "a9a5335c47ff"},
 		{"hrn 0.2.0 (go1.26.4)", "0.2.0"},
 	} {
 		v, err := ParseVersionLine(tc.line)

@@ -20,7 +20,8 @@ type Version struct {
 }
 
 var (
-	pseudoRE = regexp.MustCompile(`-[0-9]{14}-([0-9a-f]{12})(\+dirty)?$`)
+	// The time follows "-", or "-0." and ".0." once there is an earlier tag.
+	pseudoRE = regexp.MustCompile(`(?:-|[-.]0\.)[0-9]{14}-([0-9a-f]{12})(?:\+dirty)?$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
@@ -49,9 +50,9 @@ func ParseVersionLine(out string) (Version, error) {
 			v.Module = p
 			if m := pseudoRE.FindStringSubmatch(p); m != nil {
 				v.Commit = m[1]
-				if m[2] != "" {
-					v.Modified = true
-				}
+			}
+			if strings.HasSuffix(p, "+dirty") {
+				v.Modified = true
 			}
 		case commitRE.MatchString(p):
 			v.Commit = p
