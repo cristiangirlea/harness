@@ -179,7 +179,7 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 	var listed []Process
 	offer := false
 	for _, p := range procs {
-		target, aside := mcpTarget(p.Exe, hrn)
+		target, aside := runTarget(p.Exe, hrn)
 		if current[target] && !aside && !startedBefore(p, target) {
 			continue
 		}
@@ -194,7 +194,7 @@ func (o *Options) mcpServers(ctx context.Context, out io.Writer, procs []Process
 			failed++
 		}
 		// The arguments decide what starts and who holds its token, so another account's are not run here.
-		if p.Owner == "" || p.Owner != currentOwner() {
+		if !ownedByUs(p.Owner) {
 			left("it does not belong to the user running the update")
 			continue
 		}

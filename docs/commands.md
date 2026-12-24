@@ -423,7 +423,9 @@ and the new binary started detached with the same arguments, so `--lan`, `--addr
 `--public` settings survive. Its output goes to the files the old one wrote to where the
 system can tell (Linux), else to `watch-<port>.log` under `HRN_HOME`. The command prints
 `watch restarted on <addr>` with the new pid. A watch whose binary could not be replaced is
-left running. On macOS the watch is found through `ps`, which shows the program as it was typed;
+left running. So is one that belongs to another user, for example under `sudo hrn update`: where
+the system shows it, it is reported without changing the exit code, and that user restarts it. A
+watch that ended during the update is not started again. On macOS the watch is found through `ps`, which shows the program as it was typed;
 a bare `hrn` is looked up on the `PATH` of `hrn update` itself.
 
 **MCP servers.** Running `hrn mcp` processes are listed under "still on the old build until their

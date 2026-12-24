@@ -682,6 +682,7 @@ func TestRestartMCPSeesThatAnotherProgramTookTheServersID(t *testing.T) {
 
 func TestRestartMCPWaitsForASupervisorItCannotSee(t *testing.T) {
 	s := newSharedSite(t)
+	s.procs = nil // no watch, so the second listing is the one before the stop
 	o := s.options()
 	lists := 0
 	o.Lister = listerFunc(func() ([]Process, error) {
@@ -833,6 +834,7 @@ func TestRestartMCPStopsNoServerAfterAnInterruption(t *testing.T) {
 	const secondAddr = "127.0.0.1:8746"
 	for name, during := range map[string]string{"a question to another server": "question", "the listing before the question": "listing"} {
 		s := newSharedSite(t)
+		s.procs = nil // no watch, so the second listing is the one before the stop
 		ctx, cancel := context.WithCancel(context.Background())
 		o := s.options()
 		o.MCP.Idle = time.Hour

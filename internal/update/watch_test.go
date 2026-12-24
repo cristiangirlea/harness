@@ -18,7 +18,7 @@ func TestWatchesOfFindsTheWatchProcessesRunningFromATarget(t *testing.T) {
 	target := filepath.Join(t.TempDir(), exe("hrn"))
 	other := filepath.Join(t.TempDir(), exe("hrn"))
 	procs := []Process{
-		{PID: 11, Exe: target, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}},
+		{PID: 11, Exe: target, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}, Owner: "501"},
 		{PID: 12, Exe: target, Args: []string{"mcp", "--dir", "/w"}, PPID: 5, ParentName: "claude.exe"},
 		{PID: 13, Exe: other, Args: []string{"watch"}},
 		{PID: 14, Exe: target, Args: []string{"run", "watch", "the", "film"}},
@@ -28,8 +28,8 @@ func TestWatchesOfFindsTheWatchProcessesRunningFromATarget(t *testing.T) {
 	}
 	got := WatchesOf(procs, []string{target})
 	want := []Watch{
-		{PID: 11, Exe: target, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}, Addr: "127.0.0.1:9000"},
-		{PID: 15, Exe: target, Args: []string{"watch"}, Addr: "127.0.0.1:8089"},
+		{Process: Process{PID: 11, Exe: target, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}, Owner: "501"}, Addr: "127.0.0.1:9000"},
+		{Process: Process{PID: 15, Exe: target, Args: []string{"watch"}}, Addr: "127.0.0.1:8089"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
@@ -90,7 +90,7 @@ func (f *fakeStarter) restarter(home string, logs func(int) (string, string)) Re
 
 func TestRestartStopsTheOldWatchAndStartsTheNewBinaryWithTheSameArguments(t *testing.T) {
 	newExe := filepath.Join(t.TempDir(), exe("hrn"))
-	w := Watch{PID: 11, Exe: "/old/hrn", Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}, Addr: "127.0.0.1:9000"}
+	w := Watch{Process: Process{PID: 11, Exe: "/old/hrn", Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}}, Addr: "127.0.0.1:9000"}
 	f := &fakeStarter{}
 	home := t.TempDir()
 
@@ -114,7 +114,7 @@ func TestRestartStopsTheOldWatchAndStartsTheNewBinaryWithTheSameArguments(t *tes
 }
 
 func TestRestartKeepsTheLogFilesTheOldWatchWroteTo(t *testing.T) {
-	w := Watch{PID: 11, Exe: "/old/hrn", Args: []string{"watch"}, Addr: "127.0.0.1:8089"}
+	w := Watch{Process: Process{PID: 11, Exe: "/old/hrn", Args: []string{"watch"}}, Addr: "127.0.0.1:8089"}
 	f := &fakeStarter{}
 	logs := func(pid int) (string, string) {
 		if pid != 11 {
@@ -132,7 +132,7 @@ func TestRestartKeepsTheLogFilesTheOldWatchWroteTo(t *testing.T) {
 }
 
 func TestRestartDoesNotStartWhenTheOldWatchCouldNotBeStopped(t *testing.T) {
-	w := Watch{PID: 11, Exe: "/old/hrn", Args: []string{"watch"}, Addr: "127.0.0.1:8089"}
+	w := Watch{Process: Process{PID: 11, Exe: "/old/hrn", Args: []string{"watch"}}, Addr: "127.0.0.1:8089"}
 	f := &fakeStarter{stopErr: errors.New("access denied")}
 	_, _, err := f.restarter(t.TempDir(), nil).Restart(context.Background(), w, "/new/hrn")
 	if err == nil || f.exe != "" {
