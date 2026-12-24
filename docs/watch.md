@@ -23,7 +23,7 @@ A new flow step after a quiet spell appears within a quarter of the configured p
 `hrn watch` serves a page that lists the newest runs and batches and keeps itself current.
 When [automatic gc](commands.md#automatic-gc) is enabled, watch runs the periodic pass and
 its local index shows the last pass on page load.
-`hrn update` restarts a running watch on the new binary with the same flags (see
+`hrn update` restarts your running watch on the new binary with the same flags (see
 [hrn update](commands.md#hrn-update)).
 Each row leads with the repository the work is in (its workspace folder's name; for a batch
 task's worktree, `<repo>/.hrn/worktrees/<task>` or a slot, `<repo>/.hrn/slots/<n>`, the folder

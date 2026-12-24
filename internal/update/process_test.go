@@ -256,11 +256,11 @@ func TestMCPTargetTakesOnlyAnUpdatesOwnBackups(t *testing.T) {
 		exe("hrn-search"):   false,
 		exe("other-1.prev"): false,
 	} {
-		if got, aside := mcpTarget(filepath.Join(dir, name), []string{target}); (got != "") != want || aside != want {
+		if got, aside := runTarget(filepath.Join(dir, name), []string{target}); (got != "") != want || aside != want {
 			t.Errorf("%s: %q, %v; want %v", name, got, aside, want)
 		}
 	}
-	if got, _ := mcpTarget(filepath.Join(t.TempDir(), exe("hrn-1-2.prev")), []string{target}); got != "" {
+	if got, _ := runTarget(filepath.Join(t.TempDir(), exe("hrn-1-2.prev")), []string{target}); got != "" {
 		t.Errorf("a backup in another folder matched %s", got)
 	}
 }

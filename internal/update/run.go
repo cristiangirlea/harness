@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -80,7 +81,21 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		return 2, errors.New("no hrn binary found to update")
 	}
 
-	// Renaming changes process paths, so capture them first.
+	var candidate string
+	var want Version
+	if !o.Rollback {
+		var cleanup func()
+		var err error
+		candidate, want, cleanup, err = o.candidate(ctx, out)
+		if cleanup != nil {
+			defer cleanup()
+		}
+		if err != nil {
+			return 2, err
+		}
+	}
+
+	// Renaming changes process paths, so capture them first, but after a build that can take minutes.
 	var watches []Watch
 	var mcps []Process
 	procs, listErr := o.Lister.Processes()
@@ -115,13 +130,6 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 			done[t] = true
 		}
 	} else {
-		candidate, want, cleanup, err := o.candidate(ctx, out)
-		if cleanup != nil {
-			defer cleanup()
-		}
-		if err != nil {
-			return 2, err
-		}
 		installed := versions[hrn[0]]
 		fmt.Fprintf(out, "installed: %s\ncandidate: %s\n", installed.Line, want.Line)
 		for _, t := range hrn {
@@ -195,7 +203,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	}
 
 	for _, w := range watches {
-		target := targetOf(w.Exe, hrn)
+		target, _ := runTarget(w.Exe, hrn)
 		if current[target] {
 			continue
 		}
@@ -203,11 +211,25 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 			fmt.Fprintf(out, "watch (pid %d) left running on the old build: %s was not replaced\n", w.PID, target)
 			continue
 		}
+		if !ownedByUs(w.Owner) {
+			fmt.Fprintf(out, "watch (pid %d) left running on the old build: it does not belong to the user running the update\n", w.PID)
+			continue
+		}
 		if o.DryRun {
 			fmt.Fprintf(out, "would restart watch (pid %d): hrn %s\n", w.PID, strings.Join(w.Args, " "))
 			continue
 		}
-		pid, log, err := o.Restarter.Restart(ctx, w, target)
+		// By now the watch may have ended and its pid be another program's.
+		now, err := o.Lister.Processes()
+		if err == nil && !slices.ContainsFunc(now, func(q Process) bool { return w.same(q) && q.Owner == w.Owner }) {
+			fmt.Fprintf(out, "watch (pid %d) ended during the update and is not started again\n", w.PID)
+			continue
+		}
+		var pid int
+		var log string
+		if err == nil {
+			pid, log, err = o.Restarter.Restart(ctx, w, target)
+		}
 		if err != nil {
 			fmt.Fprintf(out, "failed to restart watch: %v\n", err)
 			failed++

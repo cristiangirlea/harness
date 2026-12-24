@@ -87,7 +87,7 @@ func TestUpdateDryRunPrintsThePlanAndChangesNothing(t *testing.T) {
 	o.Version = func(ctx context.Context, path string) (update.Version, error) {
 		return update.ParseVersionLine(lines[path])
 	}
-	o.Lister = fakeProcesses{{PID: 11, Exe: target, Args: []string{"watch", "--lan"}}}
+	o.Lister = fakeProcesses{{PID: 11, Exe: target, Args: []string{"watch", "--lan"}, Owner: ownerOfThisTest(t)}}
 	o.Restarter = update.Restarter{
 		Stop:  func(context.Context, int) error { t.Error("stop called"); return nil },
 		Start: func(string, []string, string, string) (int, error) { t.Error("start called"); return 0, nil },
@@ -117,6 +117,21 @@ func TestUpdateDryRunPrintsThePlanAndChangesNothing(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("files beside the target: %d", len(entries))
 	}
+}
+
+func ownerOfThisTest(t *testing.T) string {
+	t.Helper()
+	procs, err := update.SystemProcesses{}.Processes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		if p.PID == os.Getpid() {
+			return p.Owner
+		}
+	}
+	t.Fatal("the test's own process is not listed")
+	return ""
 }
 
 type fakeProcesses []update.Process

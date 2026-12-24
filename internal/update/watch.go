@@ -14,35 +14,24 @@ import (
 	"github.com/cristiangirlea/harness/internal/watchaddr"
 )
 
-// Watch describes a running watch's executable, arguments and address.
+// Watch is a running watch and the address it serves.
 type Watch struct {
-	PID  int
-	Exe  string
-	Args []string
+	Process
 	Addr string
 }
 
-// WatchesOf picks the hrn watch processes running from one of targets.
+// WatchesOf picks the hrn watch processes running from one of targets, or from a copy of it renamed aside.
 func WatchesOf(procs []Process, targets []string) []Watch {
 	var out []Watch
-	for _, p := range fromTargets(procs, targets, "watch") {
-		out = append(out, Watch{PID: p.PID, Exe: p.Exe, Args: p.Args, Addr: watchAddr(p.Args)})
+	for _, p := range processesOf(procs, targets, "watch") {
+		out = append(out, Watch{Process: p, Addr: watchAddr(p.Args)})
 	}
 	return out
 }
 
 // MCPServersOf lists the MCP servers running from one of targets, or from a copy of it renamed aside.
 func MCPServersOf(procs []Process, targets []string) []Process {
-	var out []Process
-	for _, p := range procs {
-		if len(p.Args) == 0 || p.Args[0] != "mcp" || !filepath.IsAbs(p.Exe) {
-			continue
-		}
-		if t, _ := mcpTarget(p.Exe, targets); t != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return processesOf(procs, targets, "mcp")
 }
 
 func watchAddr(args []string) string {

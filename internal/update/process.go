@@ -91,22 +91,18 @@ func parsePS(out []byte, lookPath func(string) (string, error)) []Process {
 	return procs
 }
 
-func fromTargets(procs []Process, targets []string, sub string) []Process {
+// An unknown owner is not ours: a process's arguments must not run with another account's rights.
+func ownedByUs(owner string) bool { return owner != "" && owner == currentOwner() }
+
+// processesOf picks those running hrn sub from one of targets, or from a copy of it renamed aside.
+func processesOf(procs []Process, targets []string, sub string) []Process {
 	var out []Process
-	resolved := make([]string, len(targets))
-	for i, t := range targets {
-		resolved[i] = Resolved(t)
-	}
 	for _, p := range procs {
 		if len(p.Args) == 0 || p.Args[0] != sub || !filepath.IsAbs(p.Exe) {
 			continue
 		}
-		exe := Resolved(p.Exe)
-		for _, t := range resolved {
-			if samePath(exe, t) {
-				out = append(out, p)
-				break
-			}
+		if t, _ := runTarget(p.Exe, targets); t != "" {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -115,8 +111,8 @@ func fromTargets(procs []Process, targets []string, sub string) []Process {
 // hrn.exe~ is where go install moves a binary that is running on Windows.
 var asideRE = regexp.MustCompile(`^(hrn-.+\.(prev|rolledback)(\.exe)?|hrn\.exe~)$`)
 
-// mcpTarget also knows a binary that was renamed aside while it ran, as the system then reports the new name.
-func mcpTarget(exe string, targets []string) (target string, aside bool) {
+// runTarget also knows a binary that was renamed aside while it ran, as the system then reports the new name.
+func runTarget(exe string, targets []string) (target string, aside bool) {
 	if t := targetOf(exe, targets); t != "" {
 		return t, false
 	}
