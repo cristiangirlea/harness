@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +42,7 @@ func newSite(t *testing.T) *site {
 	s.version = fakeVersion(t, s.versionMap)
 	s.starter = &fakeStarter{}
 	s.procs = fakeLister{
-		{PID: 11, Exe: s.a, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}},
+		{PID: 11, Exe: s.a, Args: []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}, Owner: currentOwner()},
 		{PID: 12, Exe: s.b, Args: []string{"mcp", "--dir", "/w"}, PPID: 5, ParentName: "claude" + exe("")},
 		{PID: 13, Exe: s.a, Args: []string{"update", "--dry-run"}},
 		{PID: 14, Exe: "/elsewhere/hrn", Args: []string{"watch"}},
@@ -119,6 +121,106 @@ func TestRunUpdatesEveryTargetRestartsTheWatchAndListsTheMCPServers(t *testing.T
 	}
 }
 
+// Restarting it would run that user's arguments with the rights of whoever updates.
+func TestRunLeavesAnotherUsersWatchRunning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		owner            string
+		dryRun, rollback bool
+	}{
+		"another user":  {owner: "another-user"},
+		"unknown owner": {owner: ""},
+		"dry run":       {owner: "another-user", dryRun: true},
+		"rollback":      {owner: "another-user", rollback: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t)
+			if tc.rollback {
+				if code, err := s.run(s.options()); err != nil || code != 0 {
+					t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+				}
+				*s.starter = fakeStarter{}
+			}
+			s.procs[0].Owner = tc.owner
+			s.procs = append(s.procs, Process{PID: 15, Exe: s.b, Args: []string{"watch", "--addr", "127.0.0.1:9001"}, Owner: currentOwner()})
+			o := s.options()
+			o.DryRun, o.Rollback = tc.dryRun, tc.rollback
+			if tc.rollback {
+				o.Source = Source{}
+			}
+			code, err := s.run(o)
+			if err != nil || code != 0 {
+				t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+			}
+			own := "watch restarted on 127.0.0.1:9001"
+			stopped := []int{15}
+			if tc.dryRun {
+				own, stopped = "would restart watch (pid 15)", nil
+			}
+			wantLines(t, s.out.String(), "watch (pid 11) left running on the old build: it does not belong to the user running the update", own)
+			if !slices.Equal(s.starter.stopped, stopped) {
+				t.Errorf("stopped %v; want %v", s.starter.stopped, stopped)
+			}
+		})
+	}
+}
+
+// A watch left on an earlier update runs from the renamed binary.
+func TestRunFindsAWatchRunningFromARenamedCopy(t *testing.T) {
+	s := newSite(t)
+	aside := func(target string) string {
+		path := filepath.Join(filepath.Dir(target), "hrn-b0b0b0b0b0b0-20261001-0900.prev"+filepath.Ext(target))
+		fakeHrn(t, path, "older")
+		return path
+	}
+	s.procs = fakeLister{
+		{PID: 21, Exe: aside(s.a), Args: []string{"watch"}, Owner: "another-user"},
+		{PID: 22, Exe: aside(s.b), Args: []string{"watch", "--addr", "127.0.0.1:9002"}, Owner: currentOwner()},
+	}
+	code, err := s.run(s.options())
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "watch (pid 21) left running on the old build", "watch restarted on 127.0.0.1:9002")
+	if !slices.Equal(s.starter.stopped, []int{22}) || s.starter.exe != s.b {
+		t.Errorf("stopped %v, started %s; want 22 and %s", s.starter.stopped, s.starter.exe, s.b)
+	}
+}
+
+func TestRunDoesNotStopAProgramThatTookTheWatchesPid(t *testing.T) {
+	watch := []string{"watch", "--lan", "--addr", "127.0.0.1:9000"}
+	for name, tc := range map[string]struct {
+		later []Process
+		err   error
+		code  int
+		want  string
+	}{
+		"gone":            {want: "watch (pid 11) ended during the update and is not started again"},
+		"another program": {later: []Process{{PID: 11, Exe: "/bin/other", Args: []string{"serve"}, Owner: currentOwner()}}, want: "ended during the update"},
+		"another user":    {later: []Process{{PID: 11, Exe: "/bin/hrn", Args: watch, Owner: "another-user"}}, want: "ended during the update"},
+		"not listed":      {err: errors.New("no listing"), code: 1, want: "failed to restart watch: no listing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSite(t)
+			o := s.options()
+			calls := 0
+			o.Lister = listerFunc(func() ([]Process, error) {
+				if calls++; calls == 1 {
+					return s.procs, nil
+				}
+				return tc.later, tc.err
+			})
+			code, err := s.run(o)
+			if err != nil || code != tc.code {
+				t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+			}
+			wantLines(t, s.out.String(), tc.want)
+			if len(s.starter.stopped) != 0 || s.starter.exe != "" {
+				t.Errorf("stopped %v, started %q; want neither", s.starter.stopped, s.starter.exe)
+			}
+		})
+	}
+}
+
 func TestRunStopsWhenTheCandidateIsAlreadyCurrent(t *testing.T) {
 	s := newSite(t)
 	s.versionMap[s.candidate] = "hrn 0.2.0 (go1.26.5, a0e5d2f12345)"
@@ -142,7 +244,7 @@ func TestRunStopsWhenTheCandidateIsAlreadyCurrent(t *testing.T) {
 func TestRunLeavesAloneATargetThatAlreadyIsTheCandidate(t *testing.T) {
 	s := newSite(t)
 	fakeHrn(t, s.b, "new build")
-	s.procs = append(s.procs, Process{PID: 15, Exe: s.b, Args: []string{"watch", "--addr", "127.0.0.1:9001"}})
+	s.procs = append(s.procs, Process{PID: 15, Exe: s.b, Args: []string{"watch", "--addr", "127.0.0.1:9001"}, Owner: currentOwner()})
 	code, err := s.run(s.options())
 	if err != nil || code != 0 {
 		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
@@ -191,7 +293,7 @@ func TestRunContinuesPastAFailedTargetAndExitsOne(t *testing.T) {
 
 func TestRunDoesNotRestartAWatchWhoseBinaryFailedToUpdate(t *testing.T) {
 	s := newSite(t)
-	s.procs = fakeLister{{PID: 11, Exe: s.b, Args: []string{"watch"}}}
+	s.procs = fakeLister{{PID: 11, Exe: s.b, Args: []string{"watch"}, Owner: currentOwner()}}
 	candidateSize, _ := os.Stat(s.candidate)
 	inner := s.version
 	s.version = func(ctx context.Context, path string) (Version, error) {
@@ -366,6 +468,28 @@ func TestRunBuildsFromARefWhenAsked(t *testing.T) {
 		t.Errorf("built %q", ref)
 	}
 	wantLines(t, s.out.String(), "building cmd/hrn@main", "candidate: "+newLine, "updated "+s.b)
+}
+
+func TestRunRestartsTheWatchThatRunsOnceTheBuildIsDone(t *testing.T) {
+	s := newSite(t)
+	o := s.options()
+	o.Source = Source{Ref: "main"}
+	o.Build = func(ctx context.Context, _, dir string) (string, error) {
+		s.procs[0].PID = 77 // a supervisor started it again
+		path := filepath.Join(dir, exe("hrn"))
+		fakeHrn(t, path, "new build")
+		s.versionMap[path] = newLine
+		return path, nil
+	}
+	o.Lister = listerFunc(func() ([]Process, error) { return slices.Clone(s.procs), nil })
+	code, err := s.run(o)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+	}
+	wantLines(t, s.out.String(), "watch restarted on 127.0.0.1:9000")
+	if !slices.Equal(s.starter.stopped, []int{77}) {
+		t.Errorf("stopped %v; want 77", s.starter.stopped)
+	}
 }
 
 func TestRunRefusesTwoSources(t *testing.T) {
