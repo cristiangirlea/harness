@@ -4,6 +4,7 @@ package game
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/cristiangirlea/harness/internal/runlog"
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 const (
@@ -99,11 +101,22 @@ func Load() (events []Event, unreadable int, err error) {
 	}
 }
 
+const ledgerLockWait = time.Second
+
 // Append adds the events whose key the ledger lacks and returns how many it added.
 func Append(events []Event) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return 0, err
+	}
+	// Two folds must check for existing keys under the same lock as the append.
+	unlock, err := ws.LockWithTimeout(context.Background(), ledgerPath()+".lock", 0o600, ledgerLockWait)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	old, _, err := Load()
 	if err != nil {
 		return 0, err
@@ -127,9 +140,6 @@ func Append(events []Event) (int, error) {
 	}
 	if n == 0 {
 		return 0, nil
-	}
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return 0, err
 	}
 	if f, err := os.Open(ledgerPath()); err == nil {
 		info, statErr := f.Stat()

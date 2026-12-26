@@ -569,12 +569,17 @@ func lockExisting(ctx context.Context, main, path string) (skip string, err erro
 // Lease first, then serialize git add/list/lock to hide incomplete admin directories.
 // Never remove this file: OS ownership releases on close or death.
 func lockCreate(ctx context.Context, dir string) (unlock func(), err error) {
-	p := filepath.Join(dir, ".create.lock")
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o644)
+	return LockWithTimeout(ctx, filepath.Join(dir, ".create.lock"), 0o644, createLockWait)
+}
+
+// LockWithTimeout waits up to wait for an exclusive lock, creating p with perm if needed.
+// Leave p in place because the OS releases the lock on close or process exit.
+func LockWithTimeout(ctx context.Context, p string, perm os.FileMode, wait time.Duration) (unlock func(), err error) {
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, perm)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(createLockWait)
+	deadline := time.Now().Add(wait)
 	delay := 10 * time.Millisecond
 	for {
 		ok, err := tryLock(f)
@@ -590,13 +595,13 @@ func lockCreate(ctx context.Context, dir string) (unlock func(), err error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("waited %s for %s, which other takes kept holding", createLockWait, p)
+			return nil, fmt.Errorf("waited %s for %s, which another process kept holding", wait, p)
 		}
 		select {
 		case <-ctx.Done():
 			f.Close()
 			return nil, ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(min(delay, time.Until(deadline))):
 		}
 		delay = min(delay*2, 200*time.Millisecond)
 	}
