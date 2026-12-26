@@ -682,7 +682,9 @@ the watch Backends card and `hrn backends` read codex's quota from codex's own s
   `badge`), `xp`, `at` and `repo` (GitHub owner/name, a folder name when no remote is
   set, or empty). Optional `cancels` names the key a correction takes back.
 - `events.jsonl.lock`: folds take this lock before checking keys and hold it through
-  the append. A fold that cannot take the lock within a second returns an error.
+  the append. A fold can wait up to 250 ms total for the event and badge appends.
+  If the badge append times out, the fold returns an error. A retry adds the
+  missing badges without repeating the events.
 - `reps/<UTC date>.json`: daily exercise and named reads, including masked material,
   reveal and answer, answer time, attempt and self-mark.
 - `settings.json`: optional `enabled` boolean. The game is on when the file or field

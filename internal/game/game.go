@@ -101,10 +101,15 @@ func Load() (events []Event, unreadable int, err error) {
 	}
 }
 
-const ledgerLockWait = time.Second
+const ledgerLockWait = 250 * time.Millisecond
 
 // Append adds the events whose key the ledger lacks and returns how many it added.
 func Append(events []Event) (int, error) {
+	remaining := ledgerLockWait
+	return appendWithBudget(events, &remaining)
+}
+
+func appendWithBudget(events []Event, remaining *time.Duration) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
@@ -112,11 +117,15 @@ func Append(events []Event) (int, error) {
 		return 0, err
 	}
 	// Two folds must check for existing keys under the same lock as the append.
-	unlock, err := ws.LockWithTimeout(context.Background(), ledgerPath()+".lock", 0o600, ledgerLockWait)
+	path := ledgerPath() + ".lock"
+	start := time.Now()
+	unlock, err := ws.LockWithTimeout(context.Background(), path, 0o600, *remaining)
 	if err != nil {
 		return 0, err
 	}
 	defer unlock()
+	// Reading, writing and scoring the ledger must not spend the next append's wait.
+	*remaining = max(0, *remaining-time.Since(start))
 	old, _, err := Load()
 	if err != nil {
 		return 0, err

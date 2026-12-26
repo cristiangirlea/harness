@@ -172,8 +172,8 @@ Records whose folder is not inside a Git checkout name no repository here or for
   `{"key": "pr:example/app#12", "kind": "pr_merged", "track": "delivery", "xp": 50, "at": "2026-11-02T14:05:00Z", "repo": "example/app"}`.
   `track` is `delivery`, `practice`, `ada` or `badge`. A correction carries
   `"cancels": "<key>"`.
-- `events.jsonl.lock`: only one fold at a time can check keys and append. Another
-  fold waits up to a second for the lock. The file stays in place after the
+- `events.jsonl.lock`: only one fold at a time can check keys and append. A fold
+  waits up to 250 ms total for the event and badge appends. The file stays in place after the
   operating system releases the lock on close or process exit.
 - `reps/<date>.json`: the day's exercise, the attempt number, the masked material, the
   masked text shown afterwards, the answer, the self-mark and when it was answered. Named

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1199,6 +1200,74 @@ func TestTakeWaitsWhileAnotherTakeIsCreatingASlot(t *testing.T) {
 			if out := git(t, f.repo, "worktree", "list", "--porcelain"); !strings.Contains(out, "locked "+lockReason) {
 				t.Errorf("slot is not locked:\n%s", out)
 			}
+		})
+	}
+}
+
+func TestLockWithTimeoutRefusesAFreeLockAfterCancellationOrExpiry(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "lock")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	for _, ctx := range []context.Context{canceled, expired} {
+		unlock, err := LockWithTimeout(ctx, p, 0o600, time.Second)
+		if unlock != nil {
+			unlock()
+			t.Errorf("acquired a free lock despite %v", ctx.Err())
+		}
+		if !errors.Is(err, ctx.Err()) {
+			t.Errorf("LockWithTimeout = %v, want %v", err, ctx.Err())
+		}
+	}
+}
+
+type lockCheckContext struct {
+	context.Context
+	check func()
+}
+
+func (c lockCheckContext) Err() error {
+	c.check()
+	return c.Context.Err()
+}
+
+func TestLockWithTimeoutGivesTheLockBackIfTheWaitEndsDuringAcquisition(t *testing.T) {
+	for _, name := range []string{"cancel", "timeout"} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "lock")
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				// End the wait only once the other handle sees the lock held.
+				check := func() {
+					unlock, ok, err := TryLock(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ok {
+						unlock()
+					} else if name == "cancel" {
+						cancel()
+					} else {
+						time.Sleep(time.Second)
+					}
+				}
+				unlock, err := LockWithTimeout(lockCheckContext{ctx, check}, p, 0o600, time.Second)
+				if unlock != nil {
+					unlock()
+					t.Fatal("kept the lock after the wait ended")
+				}
+				if name == "cancel" && !errors.Is(err, context.Canceled) ||
+					name == "timeout" && (err == nil || !strings.Contains(err.Error(), "waited 1s")) {
+					t.Fatalf("%s: unexpected error %v", name, err)
+				}
+				unlock, ok, err := TryLock(p)
+				if err != nil || !ok {
+					t.Fatalf("lock not released: %v", err)
+				}
+				unlock()
+			})
 		})
 	}
 }
