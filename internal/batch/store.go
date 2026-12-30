@@ -51,14 +51,19 @@ func save(res Result) error {
 	if err := root.WriteFile(name+".tmp", data, 0o600); err != nil {
 		return err
 	}
+	if err := whenFree(func() error { return saveRename(root, name+".tmp", name) }); err != nil {
+		_ = root.Remove(name + ".tmp")
+		return err
+	}
+	return nil
+}
+
+// whenFree tries move again for up to two seconds while another program holds one of its files open.
+func whenFree(move func() error) error {
 	const budget = 2 * time.Second
 	for delay, waited := 10*time.Millisecond, time.Duration(0); ; {
-		err = saveRename(root, name+".tmp", name)
-		if err == nil {
-			return nil
-		}
-		if !renameBusy(err) || waited >= budget {
-			_ = root.Remove(name + ".tmp")
+		err := move()
+		if err == nil || !renameBusy(err) || waited >= budget {
 			return err
 		}
 		pause := min(delay, budget-waited)

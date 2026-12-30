@@ -104,7 +104,8 @@ func publishExchange(root *os.Root, name string, data []byte, create bool) error
 	if create {
 		err = root.Link(tmp, name)
 	} else {
-		err = root.Rename(tmp, name)
+		// A scanner that has the journal open makes Windows refuse the rename for a moment.
+		err = whenFree(func() error { return saveRename(root, tmp, name) })
 	}
 	if err != nil {
 		return err

@@ -505,7 +505,8 @@ one `adopted` or `declined` response. Neither decision changes ownership.
 
 The supervisor stores a version 1 journal under
 `$HRN_HOME/exchanges/<sha256-of-batch-id>.json` in a private record home.
-A per-batch lease protects atomic replacement. The supervisor syncs the file
+A per-batch lease protects atomic replacement, and the rename that replaces the
+journal is retried as a batch record save is. The supervisor syncs the file
 before publication and the directory after publication on Unix. On Windows,
 directory sync is unavailable. Recovery there covers process interruption
 and assumes the filesystem retained the published name after power loss.
