@@ -45,6 +45,10 @@ All notable changes to this project are documented in this file. The format foll
 - Applying backend preferences on the watch page is refused when the saved ones could not be read.
   It could replace a valid file, leaving its text only in `backends.unreadable.json`
   ([watch](docs/watch.md)).
+- On Windows publishing to an offline exchange no longer fails with "Access is denied" when another
+  program, such as a scanner, has the exchange journal open for a moment: replacing the journal is
+  retried for up to two seconds, as a batch record save is
+  ([run records](docs/run-records.md#offline-exchange-records)).
 
 ## [0.4.0] - 2026-12-22
 

@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2026-12-30: #1164, the rename that replaces an offline exchange journal waits out a brief hold
+  by another program, with the retry a batch record save already had (PR #1167). The link that
+  creates a first journal is not retried: its target does not exist yet, so no other program can
+  hold it, and a retry would only delay a real refusal. One publish can replace the journal twice,
+  so a hold that never ends is reported after about four seconds at most.
 - 2026-12-24: #1128, `hrn update` restarts a watch only when it is the user's own (PR #1163). Another
   user's watch is left running and reported without changing the exit code, since the update did what
   it could. The processes are listed after the download or build and again right before the stop: a
