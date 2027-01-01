@@ -273,7 +273,7 @@ func main() {
 	case "runs":
 		err = cmdRuns(os.Args[2:])
 	case "show":
-		err = cmdShow(os.Args[2:])
+		code, err = cmdShow(os.Args[2:])
 	case "flow":
 		err = cmdFlow(os.Args[2:])
 	case "guard-hook":
@@ -1036,23 +1036,23 @@ func printRunsJSON(w io.Writer, recs []runlog.Record) error {
 	return json.NewEncoder(w).Encode(runsDocument{runsVersion, runs})
 }
 
-func cmdShow(args []string) error {
+func cmdShow(args []string) (int, error) {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "")
 	follow := fs.Bool("follow", false, "")
 	fs.BoolVar(follow, "f", false, "")
 	usageOnly := fs.Bool("usage", false, "")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return 1, err
 	}
 	if *jsonOut && *follow {
-		return errors.New("--follow prints the run as it happens and does not combine with --json")
+		return 1, errors.New("--follow prints the run as it happens and does not combine with --json")
 	}
 	if *usageOnly && *follow {
-		return errors.New("--usage prints a recorded run's turns and does not combine with --follow")
+		return 1, errors.New("--usage prints a recorded run's turns and does not combine with --follow")
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: hrn show [--json | -f | --usage] <run-id>")
+		return 1, errors.New("usage: hrn show [--json | -f | --usage] <run-id>")
 	}
 	id := fs.Arg(0)
 	if *usageOnly {
@@ -1061,18 +1061,19 @@ func cmdShow(args []string) error {
 	if *follow {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
-		return followRun(ctx, newRenderer(true), id, 250*time.Millisecond)
+		err := followRun(ctx, newRenderer(true), id, 250*time.Millisecond)
+		return showFailure(id, err), err
 	}
 	rec, err := runlog.Load(id)
 	if err != nil {
-		return err
+		return showFailure(id, err), err
 	}
 	events, err := runlog.Events(id)
 	if err != nil {
-		return err
+		return showFailure(id, err), err
 	}
 	if *jsonOut {
-		return printShowJSON(os.Stdout, rec, events)
+		return 0, printShowJSON(os.Stdout, rec, events)
 	}
 	r := newRenderer(true)
 	showHeader(r, rec)
@@ -1085,25 +1086,58 @@ func cmdShow(args []string) error {
 			r.Line(printable(mask.Text(fmt.Sprintf("refusal flag (%s): refused %s: %s ... later %s", f.Kind, f.Rule, f.Refused, f.Later))))
 		}
 	}
-	return nil
+	return 0, nil
 }
 
-func showUsage(id string, jsonOut bool) error {
+// showFailure is hrn show's exit code for a run it could not read: 4 when there is no such run,
+// 3 when its folder is there but its record is not readable, 1 when the fault may be hrn's own store.
+func showFailure(id string, err error) int {
+	if err == nil {
+		return 0
+	}
+	if _, homeErr := runlog.ResolveHome(); homeErr != nil || errors.Is(err, runlog.ErrInvalidID) {
+		return 1
+	}
+	info, statErr := os.Stat(filepath.Join(runlog.Root(), id))
+	switch {
+	case errors.Is(statErr, os.ErrNotExist):
+		// A missing or unreadable runs folder makes every run look missing.
+		if !canList(runlog.Root()) {
+			return 1
+		}
+		return 4
+	case statErr != nil || !info.IsDir():
+		return 1
+	}
+	return 3
+}
+
+func canList(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.Readdirnames(1)
+	return err == nil || errors.Is(err, io.EOF)
+}
+
+func showUsage(id string, jsonOut bool) (int, error) {
 	rec, err := runlog.Load(id)
 	if err != nil {
-		return err
+		return showFailure(id, err), err
 	}
 	turns, err := runlog.TurnsOf(id)
 	if err != nil {
-		return err
+		return showFailure(id, err), err
 	}
 	if jsonOut {
-		return printUsageJSON(os.Stdout, turns)
+		return 0, printUsageJSON(os.Stdout, turns)
 	}
 	if len(turns) == 0 {
 		fmt.Printf("run %s recorded no per-turn usage: the %s backend writes none, or the run is older than the usage events\n",
 			rec.ID, printable(rec.Backend))
-		return nil
+		return 0, nil
 	}
 	rows := [][]string{{"turn", "time", "model", "input", "output", "cache read", "cache write", "context", "cache read so far"}}
 	notes := []string{""}
@@ -1145,7 +1179,7 @@ func showUsage(id string, jsonOut bool) error {
 	}
 	fmt.Printf("%d turns · median context %s · peak %d · %d cache read\n",
 		len(turns), report.Number(report.Median(contexts)), peak, turns[len(turns)-1].CacheReadSoFar)
-	return nil
+	return 0, nil
 }
 
 func showHeader(r *renderer, rec runlog.Record) {

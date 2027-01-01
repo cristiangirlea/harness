@@ -126,7 +126,7 @@ func TestShowFollowStopsQuietlyWhenInterrupted(t *testing.T) {
 }
 
 func TestShowRefusesFollowWithJSON(t *testing.T) {
-	if err := cmdShow([]string{"--json", "--follow", "x"}); err == nil || !strings.Contains(err.Error(), "--follow") {
+	if _, err := cmdShow([]string{"--json", "--follow", "x"}); err == nil || !strings.Contains(err.Error(), "--follow") {
 		t.Fatalf("err = %v", err)
 	}
 }

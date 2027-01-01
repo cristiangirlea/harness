@@ -446,7 +446,7 @@ func TestCommandsRefuseBadArguments(t *testing.T) {
 		{"eval with a missing spec", func() (int, error) { return cmdEval([]string{missing}) }, "nope.json"},
 		{"batch without a spec", func() (int, error) { return cmdBatch(nil) }, "usage"},
 		{"batch rm without an id", func() (int, error) { return cmdBatch([]string{"rm"}) }, "usage"},
-		{"show without an id", func() (int, error) { return 0, cmdShow(nil) }, "usage"},
+		{"show without an id", func() (int, error) { return cmdShow(nil) }, "usage"},
 	} {
 		code, err := tc.run()
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.want) {
@@ -609,7 +609,7 @@ func TestShowMasksHumanOutputOnly(t *testing.T) {
 		if jsonOut {
 			args = append([]string{"--json"}, args...)
 		}
-		err = cmdShow(args)
+		_, err = cmdShow(args)
 		os.Stdout = prev
 		f.Close()
 		if err != nil {
