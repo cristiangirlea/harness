@@ -31,6 +31,8 @@ func TestASaveOutlastsWindowsRenameLocks(t *testing.T) {
 				if waited < 350*time.Millisecond {
 					return &os.LinkError{Op: "rename", Old: old, New: new, Err: tc.err}
 				}
+				// The real rename waits for real, so a scanner on this machine cannot fail the test.
+				saveSleep = sleep
 				return rename(root, old, new)
 			}
 			res.Started = time.Unix(2, 0)

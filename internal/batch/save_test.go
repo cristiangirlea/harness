@@ -8,6 +8,19 @@ import (
 	"time"
 )
 
+// removals records what a save asks to remove, since another program can refuse the removal itself.
+func removals(t *testing.T) *[]string {
+	t.Helper()
+	remove := saveRemove
+	t.Cleanup(func() { saveRemove = remove })
+	asked := new([]string)
+	saveRemove = func(root *os.Root, name string) error {
+		*asked = append(*asked, name)
+		return remove(root, name)
+	}
+	return asked
+}
+
 func TestASaveOutlastsABriefRenameLock(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	res := Result{ID: "brief-lock", Started: time.Unix(1, 0)}
@@ -22,6 +35,8 @@ func TestASaveOutlastsABriefRenameLock(t *testing.T) {
 		if waited < 350*time.Millisecond {
 			return &os.LinkError{Op: "renameat", Old: old, New: new, Err: os.ErrPermission}
 		}
+		// The real rename waits for real, so a scanner on this machine cannot fail the test.
+		saveSleep = sleep
 		return rename(root, old, new)
 	}
 	res.Started = time.Unix(2, 0)
@@ -66,6 +81,7 @@ func TestASaveThatNeverRenamesGivesUpAndRemovesItsTemp(t *testing.T) {
 	}
 	locked := &os.LinkError{Op: "renameat", Old: res.ID + ".json.tmp", New: res.ID + ".json", Err: os.ErrPermission}
 	saveRename = func(*os.Root, string, string) error { return locked }
+	asked := removals(t)
 	res.Started = time.Unix(2, 0)
 	if err := SaveResult(res); err != locked {
 		t.Errorf("save error = %v, want %v", err, locked)
@@ -73,8 +89,8 @@ func TestASaveThatNeverRenamesGivesUpAndRemovesItsTemp(t *testing.T) {
 	if waited != 2*time.Second || !grew {
 		t.Errorf("retry budget = %v, grew = %v, want 2s with growing sleeps", waited, grew)
 	}
-	if _, err := os.Stat(filepath.Join(batchesDir(), res.ID+".json.tmp")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("temporary file stat = %v, want not exist", err)
+	if len(*asked) != 1 || (*asked)[0] != res.ID+".json.tmp" {
+		t.Errorf("asked to remove %q, want the temporary file once", *asked)
 	}
 	saved, err := LoadResult(res.ID)
 	if err != nil {
@@ -96,13 +112,14 @@ func TestASaveReturnsOtherRenameErrorsWithoutRetrying(t *testing.T) {
 		return missing
 	}
 	saveSleep = func(time.Duration) { t.Error("unexpected retry sleep") }
+	asked := removals(t)
 	if err := SaveResult(Result{ID: "missing"}); err != missing {
 		t.Errorf("save error = %v, want %v", err, missing)
 	}
 	if calls != 1 {
 		t.Errorf("rename calls = %d, want 1", calls)
 	}
-	if _, err := os.Stat(filepath.Join(batchesDir(), "missing.json.tmp")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("temporary file stat = %v, want not exist", err)
+	if len(*asked) != 1 || (*asked)[0] != "missing.json.tmp" {
+		t.Errorf("asked to remove %q, want the temporary file once", *asked)
 	}
 }

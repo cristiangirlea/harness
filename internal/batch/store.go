@@ -19,6 +19,7 @@ var (
 	failSave         func(Result) error
 	failWorktreeList func() error
 	saveRename       = (*os.Root).Rename
+	saveRemove       = (*os.Root).Remove
 	saveSleep        = time.Sleep
 )
 
@@ -52,7 +53,7 @@ func save(res Result) error {
 		return err
 	}
 	if err := whenFree(func() error { return saveRename(root, name+".tmp", name) }); err != nil {
-		_ = root.Remove(name + ".tmp")
+		_ = saveRemove(root, name+".tmp")
 		return err
 	}
 	return nil
