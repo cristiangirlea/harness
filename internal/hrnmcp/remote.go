@@ -68,9 +68,16 @@ func remoteArgs[T any](raw json.RawMessage) (T, error) {
 }
 
 func remoteResponse(data []byte) (mcp.CallResult, error) {
+	// Decoding cleans the server's text; UseNumber keeps its numbers as sent.
 	var value map[string]any
-	if err := json.Unmarshal(data, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return mcp.CallResult{}, fmt.Errorf("invalid control response: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return mcp.CallResult{}, errors.New("invalid control response: extra JSON content")
 	}
 	if value == nil {
 		return mcp.CallResult{}, errors.New("empty control response")

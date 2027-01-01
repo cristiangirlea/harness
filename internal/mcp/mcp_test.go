@@ -424,6 +424,37 @@ func TestCallResultText(t *testing.T) {
 	}
 }
 
+func TestCallToolKeepsStructuredNumbersExact(t *testing.T) {
+	const sent = `{"big":9007199254740993,"count":3,"list":[{"id":-9223372036854775809}],"price":0.10,"wide":1e400}`
+	s := NewServer(Implementation{Name: "test", Version: "1"}, "")
+	s.AddTool(Tool{Name: "numbers", Handler: func(context.Context, Call) (CallResult, error) {
+		return CallResult{StructuredContent: json.RawMessage(sent)}, nil
+	}})
+	s.AddTool(Tool{Name: "refused", Handler: func(context.Context, Call) (CallResult, error) {
+		return CallResult{Content: []Content{TextContent("no")}, StructuredContent: map[string]any{"code": 7}, IsError: true}, nil
+	}})
+	cl := pipeClient(t, s, nil)
+
+	res, err := cl.CallTool(context.Background(), "numbers", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(res.StructuredContent); err != nil || string(got) != sent {
+		t.Errorf("structured content = %s, %v; want %s", got, err, sent)
+	}
+	if got := res.Text(); got != sent {
+		t.Errorf("Text() = %s; want %s", got, sent)
+	}
+
+	res, err = cl.CallTool(context.Background(), "refused", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := res.StructuredContent.(map[string]any)["code"]; !res.IsError || res.Text() != "no" || code != json.Number("7") {
+		t.Errorf("refused = %+v; want the error, its text and code 7", res)
+	}
+}
+
 // askServer offers a tool that asks the client a question before answering.
 func askServer(t *testing.T) *Server {
 	t.Helper()

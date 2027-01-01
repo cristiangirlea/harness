@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +51,7 @@ func remoteFixture(t *testing.T) (*session, *[]seenRemoteRequest) {
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprintf(w, `{"id":%q,"state":"queued"}`, testRemoteJob)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
-			fmt.Fprint(w, `{"events":[{"id":12,"kind":"checkpoint"}]}`)
+			fmt.Fprint(w, `{"events":[{"id":9007199254740993,"kind":"checkpoint"}]}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
 			fmt.Fprint(w, `{"state":"canceled"}`)
 		default:
@@ -88,6 +89,9 @@ func TestRemoteToolsSendScopedRequestsWithTheTenantToken(t *testing.T) {
 	events := session.call(t, "remote_events", strings.TrimSuffix(jobArgs, "}")+`,"after":11}`)
 	if events.IsError || len(events.StructuredContent.(map[string]any)["events"].([]any)) != 1 {
 		t.Fatalf("events: %+v", events)
+	}
+	if id := events.StructuredContent.(map[string]any)["events"].([]any)[0].(map[string]any)["id"]; id != json.Number("9007199254740993") {
+		t.Errorf("event id = %v; want it as the server sent it", id)
 	}
 	canceled := session.call(t, "remote_cancel", jobArgs)
 	if canceled.IsError || canceled.StructuredContent.(map[string]any)["state"] != "canceled" {
@@ -213,5 +217,34 @@ func TestRemoteSubmitRefusesCostAboveTheClientCapBeforeSending(t *testing.T) {
 	}
 	if len(*requests) != 1 {
 		t.Fatalf("cost at the cap sent %d requests, want 1", len(*requests))
+	}
+}
+
+func TestRemoteResponseCleansTextAndKeepsNumbers(t *testing.T) {
+	for _, tc := range []struct{ sent, want string }{
+		{`{"id":9007199254740993,"cost":[0.10,1e400]}`, `{"cost":[0.10,1e400],"id":9007199254740993}`},
+		{"{\"name\":\"x\xffy\"}", `{"name":"x\ufffdy"}`},
+		{`{"name":"\ud800"}`, `{"name":"\ufffd"}`},
+		{`{"job":{"state":"running","state":"done"}}`, `{"job":{"state":"done"}}`},
+	} {
+		res, err := remoteResponse([]byte(tc.sent))
+		if err != nil {
+			t.Errorf("%q: %v", tc.sent, err)
+			continue
+		}
+		var want any
+		d := json.NewDecoder(strings.NewReader(tc.want))
+		d.UseNumber()
+		if err := d.Decode(&want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(res.StructuredContent, want) {
+			t.Errorf("%q: structured content = %v; want %s", tc.sent, res.StructuredContent, tc.want)
+		}
+	}
+	for _, sent := range []string{`null`, `{"a":1} {"b":2}`, `{"a":1}]`, `[1]`, ``} {
+		if res, err := remoteResponse([]byte(sent)); err == nil {
+			t.Errorf("%q: accepted as %+v", sent, res)
+		}
 	}
 }
