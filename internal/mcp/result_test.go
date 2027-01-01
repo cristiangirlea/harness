@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -83,7 +84,7 @@ func TestToolResultLimit(t *testing.T) {
 					t.Fatalf("oversized result: isError=%v content count=%d", got.IsError, len(got.Content))
 				}
 				sc, ok := got.StructuredContent.(map[string]any)
-				if !ok || len(sc) != 4 || sc["error"] != "result_too_large" || sc["bytes"] != float64(len(raw)) || sc["limit"] != float64(MaxResultBytes) || sc["hint"] != wantHint {
+				if !ok || len(sc) != 4 || sc["error"] != "result_too_large" || sc["bytes"] != json.Number(strconv.Itoa(len(raw))) || sc["limit"] != json.Number(strconv.Itoa(MaxResultBytes)) || sc["hint"] != wantHint {
 					t.Errorf("structured error = %v", got.StructuredContent)
 				}
 			})

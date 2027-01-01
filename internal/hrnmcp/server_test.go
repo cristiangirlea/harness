@@ -244,7 +244,7 @@ func TestRunThenInspect(t *testing.T) {
 		t.Fatalf("flow = %+v", flowResult)
 	}
 	flowData := flowResult.StructuredContent.(map[string]any)
-	if flowData["version"] != float64(1) || flowData["summary"] == "" {
+	if flowData["version"] != json.Number("1") || flowData["summary"] == "" {
 		t.Fatalf("flow structured content = %#v", flowData)
 	}
 	if simple := s.call(t, "flow", `{"id":"`+id+`","level":"simple"}`); simple.IsError || strings.Contains(simple.Text(), "tool read_file") {

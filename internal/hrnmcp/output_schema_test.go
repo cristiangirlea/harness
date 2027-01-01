@@ -49,7 +49,7 @@ func TestOutputSchemaKeepsFilteredKeyCollisionsBounded(t *testing.T) {
 			}
 			seen[value] = true
 		}
-		if len(answer) != len(values) || len(seen) != len(values) || answer["���"] != float64(-1) || answer["����1"] != float64(-2) {
+		if len(answer) != len(values) || len(seen) != len(values) || answer["���"] != json.Number("-1") || answer["����1"] != json.Number("-2") {
 			t.Fatal("lost or reassigned values")
 		}
 	}

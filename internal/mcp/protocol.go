@@ -223,6 +223,14 @@ type CallResult struct {
 	IsError           bool      `json:"isError,omitempty"`
 }
 
+// UnmarshalJSON keeps structured numbers as json.Number, since a float64 changes large integers.
+func (r *CallResult) UnmarshalJSON(data []byte) error {
+	type plain CallResult
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	return d.Decode((*plain)(r))
+}
+
 // Text flattens content with binary placeholders or falls back to structured JSON.
 func (r CallResult) Text() string {
 	var b strings.Builder
