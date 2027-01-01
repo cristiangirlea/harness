@@ -1721,6 +1721,33 @@ func TestTheBatchStreamShortensItsPaths(t *testing.T) {
 	}
 }
 
+// startedEarlier moves a running run's recorded start back and leaves the rest of its record as written.
+func startedEarlier(t *testing.T, id string, by time.Duration) {
+	t.Helper()
+	path := filepath.Join(runlog.Root(), id, "task.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rec); err != nil {
+		t.Fatal(err)
+	}
+	var started time.Time
+	if err := json.Unmarshal(rec["started"], &started); err != nil {
+		t.Fatal(err)
+	}
+	if rec["started"], err = json.Marshal(started.Add(-by)); err != nil {
+		t.Fatal(err)
+	}
+	if data, err = json.Marshal(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMaskDisplayKeepsRecordedSecrets(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	const token = "sk-test-display-only-0123456789"
@@ -1733,7 +1760,7 @@ func TestMaskDisplayKeepsRecordedSecrets(t *testing.T) {
 	command := "curl -H \"Authorization: Bearer " + token + "\""
 	w.Event(agent.Event{Kind: agent.EventToolCall, Tool: "Bash", Text: command, Input: json.RawMessage(`{"command":` + strconv.Quote(command) + `}`)})
 	h := New(context.Background(), Options{Poll: time.Millisecond, LAN: []Endpoint{{Addr: "192.168.1.20:8089"}}})
-	time.Sleep(settle) // A newly created run is deliberately held back by the bot.
+	startedEarlier(t, w.ID(), time.Minute) // The bot holds a new run back until it has settled.
 	for _, remote := range []string{"127.0.0.1:6000", "192.168.1.50:6000"} {
 		for _, path := range []string{"/", "/run/" + w.ID(), "/bot", "/stream/index", "/stream/run/" + w.ID(), "/stream/bot"} {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
