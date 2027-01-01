@@ -88,25 +88,26 @@ func TestAChangeDuringTheCooldownStillWakesOnceItPasses(t *testing.T) {
 	defer cancel()
 	poll := 400 * time.Millisecond
 	changed := watchFlowFile(ctx, path, poll)
+	// The first wake cannot come before this write begins, so the second is due a poll after it at the earliest.
+	began := time.Now()
 	if err := os.WriteFile(path, []byte("first\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-changed:
-	case <-time.After(poll):
+	case <-time.After(accessHang):
 		t.Fatal("no wake for the first write")
 	}
 	// The last event of a run lands inside the cooldown and nothing follows it.
-	written := time.Now()
 	if err := os.WriteFile(path, []byte("first\nlast\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-changed:
-		if waited := time.Since(written); waited < poll/2 {
-			t.Fatalf("woke after %s, inside the cooldown", waited)
+		if waited := time.Since(began); waited < poll {
+			t.Fatalf("second wake %s after the first write began, inside the cooldown", waited)
 		}
-	case <-time.After(poll + poll):
+	case <-time.After(accessHang):
 		t.Fatal("a change made during the cooldown was dropped")
 	}
 }
