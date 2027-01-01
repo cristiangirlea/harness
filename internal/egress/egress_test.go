@@ -315,24 +315,41 @@ func TestCloseEndsOpenTunnels(t *testing.T) {
 	if _, err := br.ReadByte(); err == nil || isTimeout(err) {
 		t.Fatalf("read %v after Close; want the tunnel ended", err)
 	}
-	if c2, err := net.DialTimeout("tcp", h.proxy.Addr(), time.Second); err == nil {
-		c2.Close()
-		t.Fatal("the proxy still accepts after Close")
+	wantStoppedListening(t, h.proxy)
+}
+
+// wantStoppedListening asks the listener itself: once closed, its port may already serve another process.
+func wantStoppedListening(t *testing.T, p *Proxy) {
+	t.Helper()
+	if err := p.ln.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closing the listener again: %v; want it closed already", err)
 	}
 }
 
 func TestTheContextStopsTheProxy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	p, err := Start(ctx, Options{Hosts: []string{"example.com"}})
+	defer cancel()
+	origin := echoOrigin(t)
+	p, err := Start(ctx, Options{
+		Hosts:   []string{"example.com"},
+		Resolve: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{publicAddr}, nil },
+		Dial:    func(context.Context, string, string) (net.Conn, error) { return net.Dial("tcp", origin) },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancel()
-	p.Wait()
-	if c, err := net.DialTimeout("tcp", p.Addr(), time.Second); err == nil {
-		c.Close()
-		t.Fatal("the proxy still accepts after its context ended")
+	code, c, br := send(t, p, "CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
 	}
+	cancel()
+	// Read before Wait, which would sit out the tunnel's own idle timeout.
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := br.ReadByte(); err == nil || isTimeout(err) {
+		t.Fatalf("read %v after the context ended; want the open tunnel ended", err)
+	}
+	p.Wait()
+	wantStoppedListening(t, p)
 }
 
 func TestStartRefusesABadList(t *testing.T) {
@@ -470,10 +487,7 @@ func TestStartWithAnEndedContextGivesAStoppedProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Wait()
-	if c, err := net.DialTimeout("tcp", p.Addr(), time.Second); err == nil {
-		c.Close()
-		t.Fatal("the proxy accepts although its context had ended")
-	}
+	wantStoppedListening(t, p)
 }
 
 // flakyListener fails its first Accept the way a process out of file handles does.

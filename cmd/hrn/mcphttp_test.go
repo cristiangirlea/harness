@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -180,9 +181,8 @@ func TestMCPHTTPExitsCleanlyWhenAskedToStop(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the server went on serving")
 	}
-	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		c.Close()
-		t.Error("the port still answers")
+	if err := ln.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("closing the listener again: %v; want it closed already", err)
 	}
 }
 
