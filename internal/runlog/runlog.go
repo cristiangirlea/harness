@@ -388,10 +388,13 @@ func idBefore(id string, t time.Time) bool {
 	return err == nil && ts.Before(t)
 }
 
+// ErrInvalidID marks an id that cannot name a run folder.
+var ErrInvalidID = errors.New("invalid run id")
+
 // Reject run-directory traversal.
 func validID(id string) error {
 	if id == "" || strings.ContainsAny(id, `/\`) || id == "." || id == ".." {
-		return fmt.Errorf("invalid run id %q", id)
+		return fmt.Errorf("%w %q", ErrInvalidID, id)
 	}
 	return nil
 }

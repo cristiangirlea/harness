@@ -328,7 +328,7 @@ func TestPluginCallKeepsOutputUsageAndReportedEvidenceInItsRun(t *testing.T) {
 		t.Fatalf("events: %+v, %v", events, err)
 	}
 
-	show, err := captureStdout(t, func() error { return cmdShow([]string{rec.ID}) })
+	show, err := captureStdout(t, func() error { _, err := cmdShow([]string{rec.ID}); return err })
 	if err != nil || !bytes.Contains(show, []byte(rec.ID)) || !bytes.Contains(show, []byte("plugin fixture: echo")) {
 		t.Fatalf("show: %q, %v", show, err)
 	}

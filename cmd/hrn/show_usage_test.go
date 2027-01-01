@@ -33,7 +33,7 @@ func TestShowUsagePrintsATurnTable(t *testing.T) {
 		agent.Event{Kind: agent.EventCompaction, Text: "auto", Usage: &agent.Usage{ContextTokens: 42045}},
 		agent.Event{Kind: agent.EventUsage, Usage: &agent.Usage{Model: "claude-opus-5", InputTokens: 4, OutputTokens: 6, CacheWrite: 9000, ContextTokens: 9004}},
 	)
-	out, err := captureStdout(t, func() error { return cmdShow([]string{"--usage", id}) })
+	out, err := captureStdout(t, func() error { _, err := cmdShow([]string{"--usage", id}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestShowUsagePrintsATurnTable(t *testing.T) {
 		t.Errorf("summary = %q", lines[4])
 	}
 
-	out, err = captureStdout(t, func() error { return cmdShow([]string{"--usage", "--json", id}) })
+	out, err = captureStdout(t, func() error { _, err := cmdShow([]string{"--usage", "--json", id}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,14 +75,14 @@ func TestShowUsagePrintsATurnTable(t *testing.T) {
 func TestShowUsageSaysWhenARunRecordedNoTurns(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	id := recordRun(t, agent.Event{Kind: agent.EventText, Text: "done"})
-	out, err := captureStdout(t, func() error { return cmdShow([]string{"--usage", id}) })
+	out, err := captureStdout(t, func() error { _, err := cmdShow([]string{"--usage", id}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(out), "no per-turn usage") {
 		t.Errorf("output = %q", out)
 	}
-	out, err = captureStdout(t, func() error { return cmdShow([]string{"--usage", "--json", id}) })
+	out, err = captureStdout(t, func() error { _, err := cmdShow([]string{"--usage", "--json", id}); return err })
 	var usage usageJSON
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestShowUsageSaysWhenARunRecordedNoTurns(t *testing.T) {
 	if err := json.Unmarshal(out, &usage); err != nil || usage.Version != 1 || usage.Turns == nil || len(usage.Turns) != 0 {
 		t.Errorf("empty usage = %s (%v)", out, err)
 	}
-	if err := cmdShow([]string{"--usage", "--follow", id}); err == nil {
+	if _, err := cmdShow([]string{"--usage", "--follow", id}); err == nil {
 		t.Error("--usage with --follow must be refused")
 	}
 }

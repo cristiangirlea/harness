@@ -18,7 +18,7 @@ func TestShowPrintsEachRefusalFlagAfterTheResult(t *testing.T) {
 	if err := w.Close(agent.Result{Status: agent.StatusOK, Final: "finished", RefusalFlags: []agent.RefusalFlag{{Kind: "written", Rule: "git-push", Refused: "git push", Later: "write_file send.sh"}}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return cmdShow([]string{w.ID()}) })
+	out, err := captureStdout(t, func() error { _, err := cmdShow([]string{w.ID()}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestShowMasksSecretLookingRefusalSummaries(t *testing.T) {
 	if err := w.Close(agent.Result{Status: agent.StatusOK, RefusalFlags: []agent.RefusalFlag{{Kind: "script", Rule: "permission", Refused: "API_KEY=fake-refusal-secret", Later: "bash send.sh"}}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return cmdShow([]string{w.ID()}) })
+	out, err := captureStdout(t, func() error { _, err := cmdShow([]string{w.ID()}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestShowReplacesControlCharactersInRefusalSummaries(t *testing.T) {
 	if err := w.Close(agent.Result{Status: agent.StatusOK, RefusalFlags: []agent.RefusalFlag{{Kind: "script", Rule: "git-push", Refused: "git push \u001b]52;c;aGk=\u0007", Later: "bash send.sh \u009b2J"}}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := captureStdout(t, func() error { return cmdShow([]string{w.ID()}) })
+	out, err := captureStdout(t, func() error { _, err := cmdShow([]string{w.ID()}); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
