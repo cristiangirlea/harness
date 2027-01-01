@@ -14,6 +14,7 @@ func TestExchangePublishOutlastsWindowsHolds(t *testing.T) {
 // A scanner reads a journal without letting others replace it; the hold here is real, not made up.
 func TestExchangePublishOutlastsAReaderThatForbidsReplacing(t *testing.T) {
 	f := startSynthetic(t, true)
+	before := partials(t, f)
 	path, err := syscall.UTF16PtrFromString(f.path())
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestExchangePublishOutlastsAReaderThatForbidsReplacing(t *testing.T) {
 	if refused == nil || !renameBusy(refused) {
 		t.Errorf("the held journal gave %v; want a refusal that counts as busy", refused)
 	}
-	if left := partials(t, f); len(left) != 0 {
+	if left := partials(t, f, before...); len(left) != 0 {
 		t.Errorf("partial files left: %v", left)
 	}
 }

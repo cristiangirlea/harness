@@ -3,6 +3,7 @@ package batch
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,8 @@ func briefHold(t *testing.T, busy error) (waited *time.Duration, refused *int) {
 	return waited, refused
 }
 
-func partials(t *testing.T, f *syntheticExchange) []string {
+// partials leaves out those known before: another program can keep a start's partial from being removed.
+func partials(t *testing.T, f *syntheticExchange, before ...string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Dir(f.path()))
 	if err != nil {
@@ -35,7 +37,7 @@ func partials(t *testing.T, f *syntheticExchange) []string {
 	}
 	var left []string
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".partial") {
+		if strings.HasSuffix(e.Name(), ".partial") && !slices.Contains(before, e.Name()) {
 			left = append(left, e.Name())
 		}
 	}
@@ -44,6 +46,7 @@ func partials(t *testing.T, f *syntheticExchange) []string {
 
 func exchangeOutlasts(t *testing.T, busy error) {
 	f := startSynthetic(t, true)
+	before := partials(t, f)
 	waited, refused := briefHold(t, busy)
 	if v := f.must(t, f.approved(0, "investigate", proposal)); v.Seq != 1 || v.Repeated {
 		t.Fatalf("event %+v; want the first, published once", v)
@@ -51,7 +54,7 @@ func exchangeOutlasts(t *testing.T, busy error) {
 	if *refused == 0 || *waited < 350*time.Millisecond {
 		t.Errorf("refused %d times, waited %v; want the hold outlasted", *refused, *waited)
 	}
-	if left := partials(t, f); len(left) != 0 {
+	if left := partials(t, f, before...); len(left) != 0 {
 		t.Errorf("partial files left: %v", left)
 	}
 }
