@@ -297,6 +297,15 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-01: #1168, two `internal/watch` tests no longer depend on how fast the machine is (PR
+  #1172). Their waits only end a hang (20 s), and the cooldown is measured from the first write,
+  which no wake can precede. The cooldown test no longer catches a wake that comes much too late:
+  any bound that would is the bound that failed under load, and a load-proof check needs a clock
+  the test can set in `watchFlowFile`.
+- 2027-01-01: #1166, the batch record save tests no longer fail when another program holds a file
+  for a moment (PR #1171). A real rename waits for real, and the give-up tests check that the save
+  asked to remove its temporary file, through a new `saveRemove` variable that only tests assign.
+  They no longer prove the file is gone: another program can refuse that removal.
 - 2026-12-30: #1164, the rename that replaces an offline exchange journal waits out a brief hold
   by another program, with the retry a batch record save already had (PR #1167). The link that
   creates a first journal is not retried: its target does not exist yet, so no other program can
