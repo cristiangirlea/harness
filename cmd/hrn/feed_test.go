@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,13 +97,25 @@ func feedRows(t *testing.T, data string) []feedResult {
 func TestFeedBoundsParallelRunsAndTimesOutEachItem(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	var active, peak atomic.Int32
+	var once sync.Once
+	pair := make(chan struct{})
+	alone, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
 	b := feedFake{func(ctx context.Context, task agent.Task) agent.Result {
 		n := active.Add(1)
 		defer active.Add(-1)
+		if n == 2 {
+			once.Do(func() { close(pair) })
+		}
 		for p := peak.Load(); n > p; p = peak.Load() {
 			if peak.CompareAndSwap(p, n) {
 				break
 			}
+		}
+		// Keep the slot past the item's own timeout until a second item runs.
+		select {
+		case <-pair:
+		case <-alone.Done():
 		}
 		<-ctx.Done()
 		return agent.Result{Status: agent.StatusError}
