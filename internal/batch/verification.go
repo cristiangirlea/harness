@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -179,7 +180,8 @@ func (b *verifier) publish(ctx context.Context) error {
 		return err
 	}
 	// A complete file becomes visible once. An existing receipt is never replaced.
-	temp := b.v.ID + ".partial"
+	// A random name lets a second publish pass a partial that Windows would not let go.
+	temp := b.v.ID + "." + rand.Text() + ".partial"
 	file, err := b.records.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
