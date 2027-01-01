@@ -126,6 +126,11 @@ func TestAnEgressRunPointsTheCLIAtItsOwnProxy(t *testing.T) {
 			want := got["HTTPS_PROXY"]
 			checkRunProxyURL(t, want, got["proxy"])
 			if u, err := url.Parse(want); err == nil {
+				// The freed port may serve another process by now; only the run's proxy answers 403 with its token and 407 without.
+				if connectStatus(got["proxy"], "denied.example.org:443", u.User) == "403" &&
+					connectStatus(got["proxy"], "denied.example.org:443", nil) == "407" {
+					t.Error("the proxy outlived the run")
+				}
 				pass, _ := u.User.Password()
 				for _, e := range events {
 					if pass != "" && strings.Contains(e.Text, pass) {
@@ -158,10 +163,6 @@ func TestAnEgressRunPointsTheCLIAtItsOwnProxy(t *testing.T) {
 			}
 			if !slices.Contains(info, "egress: refused denied.example.org:443 (not allowed)") {
 				t.Errorf("the refusal is not recorded in %q", info)
-			}
-			if c, err := net.DialTimeout("tcp", got["proxy"], time.Second); err == nil {
-				c.Close()
-				t.Error("the proxy outlived the run")
 			}
 		})
 	}
