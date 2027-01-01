@@ -462,22 +462,17 @@ func TestPublicAccessFetchesCertificatesOnceBeforeServing(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, f.opt, ln) }()
-	client := &http.Client{Timeout: 2 * time.Second}
+	// The listener is open already, so a request waits for the server instead of being refused.
+	client := &http.Client{Timeout: accessHang}
 	for range 2 {
-		r, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/", nil)
+		// A static file passes the same check without the index page's look at this machine's backends.
+		r, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/static/watch.css", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Host = "harness.example.com"
 		r.Header.Set("Cf-Access-Jwt-Assertion", f.validToken())
-		var resp *http.Response
-		for attempt := 0; attempt < 20; attempt++ {
-			resp, err = client.Do(r)
-			if err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		resp, err := client.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -524,7 +519,7 @@ func TestPublicAccessReportsLaterFetchFailureOncePerStreak(t *testing.T) {
 	}
 }
 
-// Long enough to end only a hang: neither test's order of events depends on it.
+// Long enough to end only a hang: no test's order of events depends on it.
 const accessHang = 20 * time.Second
 
 func TestPublicAccessWaitsForTheFixturesFirstCertificateFetch(t *testing.T) {
