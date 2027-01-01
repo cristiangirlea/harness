@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -496,10 +497,12 @@ func TestVerifyCombinationRunningDeadline(t *testing.T) {
 type cancelAtLink struct {
 	context.Context
 	records *os.Root
+	partial string
 }
 
-func (c cancelAtLink) Err() error {
-	if _, err := c.records.Stat("receipt.partial"); err == nil {
+func (c *cancelAtLink) Err() error {
+	if found, _ := fs.Glob(c.records.FS(), "*.partial"); len(found) == 1 {
+		c.partial = found[0]
 		return context.Canceled
 	}
 	return c.Context.Err()
@@ -512,11 +515,20 @@ func TestVerifyCombinationPublishesOnceUnlessCanceled(t *testing.T) {
 	}
 	defer records.Close()
 	b := verifier{records: records, v: Verification{ID: "receipt", Verdict: "passed"}}
-	if err := b.publish(cancelAtLink{t.Context(), records}); err != context.Canceled {
+	canceled := &cancelAtLink{Context: t.Context(), records: records}
+	if err := b.publish(canceled); err != context.Canceled {
 		t.Fatalf("expected cancellation: %v", err)
 	}
 	if _, err := records.Stat("receipt.json"); !os.IsNotExist(err) {
 		t.Fatal("published canceled pass")
+	}
+	// Another program can keep the canceled partial from being removed.
+	if _, err := records.Stat(canceled.partial); os.IsNotExist(err) {
+		if err := records.WriteFile(canceled.partial, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal("left the canceled partial")
 	}
 	if err := b.publish(t.Context()); err != nil {
 		t.Fatal(err)
@@ -529,8 +541,9 @@ func TestVerifyCombinationPublishesOnceUnlessCanceled(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "passed") {
 		t.Fatalf("lost original %s %v", data, err)
 	}
-	if _, err := records.Stat("receipt.partial"); !os.IsNotExist(err) {
-		t.Fatal("left partial receipt")
+	// Windows lets another program refuse the removal this checks.
+	if left, err := fs.Glob(records.FS(), "*.partial"); runtime.GOOS != "windows" && (err != nil || len(left) != 1 || left[0] != canceled.partial) {
+		t.Fatalf("partial receipts %v %v; want only the one put back", left, err)
 	}
 }
 
