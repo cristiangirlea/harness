@@ -49,6 +49,9 @@ All notable changes to this project are documented in this file. The format foll
   program, such as a scanner, has the exchange journal open for a moment: replacing the journal is
   retried for up to two seconds, as a batch record save is
   ([run records](docs/run-records.md#offline-exchange-records)).
+- On Windows `hrn batch verify` no longer loses its receipt when it is canceled or runs out of time
+  while saving it and another program, such as a scanner, has the unfinished file open
+  ([run records](docs/run-records.md#batch-verification-receipts)).
 
 ## [0.4.0] - 2026-12-22
 

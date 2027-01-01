@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-01: #1174, a verification receipt's partial file has a random name (PR #1176), so one that
+  Windows would not remove no longer stops the second publish of a canceled verification. The link
+  still keeps a receipt from being replaced. A partial left behind stays in the folder and is never
+  read. On Windows the test does not check that a publish removes its partial; Linux CI does.
+- 2027-01-01: #1170, the exchange journal tests look only for partial files of the publish they test
+  (PR #1175): another program can refuse the removal of the one that starting an exchange leaves.
 - 2027-01-01: #1168, two `internal/watch` tests no longer depend on how fast the machine is (PR
   #1172). Their waits only end a hang (20 s), and the cooldown is measured from the first write,
   which no wake can precede. The cooldown test no longer catches a wake that comes much too late:
