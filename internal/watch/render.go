@@ -129,13 +129,7 @@ func callSummary(e agent.Event) string {
 		s = tools.InputSummary(e.Input)
 	}
 	if s == "" && len(e.Input) > 0 {
-		var v any
-		if json.Unmarshal(e.Input, &v) == nil {
-			b, _ := json.Marshal(v)
-			s = string(b)
-		} else {
-			s = string(e.Input)
-		}
+		s = tools.CompactJSON(e.Input)
 	}
 	return tools.OneLine(mask.Text(s), 200)
 }

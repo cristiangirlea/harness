@@ -54,7 +54,11 @@ func FromMCP(server string, c MCPCaller) []Tool {
 				if s := InputSummary(in); s != "" {
 					return s
 				}
-				return compactJSON(in, 120)
+				s := CompactJSON(in)
+				if len(s) > 120 {
+					s = s[:120] + "…"
+				}
+				return s
 			},
 			Run: func(ctx context.Context, ws *Workspace, in json.RawMessage) (string, error) {
 				res, err := c.CallTool(ctx, mcpName, in)
@@ -150,27 +154,15 @@ func cleanName(s string) string {
 
 // InputSummary picks log/approval text, or "".
 func InputSummary(in json.RawMessage) string {
-	var m map[string]any
+	var m map[string]json.RawMessage // a number float64 cannot hold must not hide the command
 	if json.Unmarshal(in, &m) != nil {
 		return ""
 	}
 	for _, k := range []string{"command", "file_path", "filePath", "path", "pattern", "url", "query", "description", "prompt"} {
-		if v, ok := m[k].(string); ok && v != "" {
+		var v string
+		if json.Unmarshal(m[k], &v) == nil && v != "" {
 			return v
 		}
 	}
 	return ""
-}
-
-func compactJSON(raw json.RawMessage, n int) string {
-	var v any
-	s := string(raw)
-	if json.Unmarshal(raw, &v) == nil {
-		b, _ := json.Marshal(v)
-		s = string(b)
-	}
-	if len(s) > n {
-		s = s[:n] + "…"
-	}
-	return s
 }

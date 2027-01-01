@@ -55,6 +55,12 @@ func TestDisplayMasksBeforeExcerpts(t *testing.T) {
 	}
 }
 
+func TestCallSummaryShowsNumbersAsSent(t *testing.T) {
+	if got := callSummary(agent.Event{Input: json.RawMessage(`{"id": 9007199254740993, "wide": 1e400}`)}); got != `{"id":9007199254740993,"wide":1e400}` {
+		t.Errorf("summary = %q; want the numbers as sent", got)
+	}
+}
+
 func TestLongToolInputKeepsSummaryAndPrettyBody(t *testing.T) {
 	command := "echo sk-test-long-input"
 	input, err := json.Marshal(map[string]string{"command": command, "content": strings.Repeat("ordinary text\n", 150), "env": "fake-env-value-12345"})

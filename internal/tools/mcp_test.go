@@ -68,6 +68,9 @@ func TestFromMCP(t *testing.T) {
 	if s := put.Summary(json.RawMessage(`{"z": 1}`)); s != `{"z":1}` {
 		t.Errorf("fallback summary = %q", s)
 	}
+	if s := put.Summary(json.RawMessage(`{"id":9007199254740993,"wide":1e400}`)); s != `{"id":9007199254740993,"wide":1e400}` {
+		t.Errorf("number summary = %q; want the numbers the tool gets", s)
+	}
 }
 
 func TestMCPName(t *testing.T) {
@@ -146,6 +149,12 @@ func TestUniqueMCPNamesHandlesRepeatedIdenticalToolsAfterTheHashIsExhausted(t *t
 func TestInputSummary(t *testing.T) {
 	if s := InputSummary(json.RawMessage(`{"command":"ls","path":"x"}`)); s != "ls" {
 		t.Errorf("summary = %q", s)
+	}
+	if s := InputSummary(json.RawMessage(`{"args":"long","command":"ls","n":1e400}`)); s != "ls" {
+		t.Errorf("summary beside a huge number = %q", s)
+	}
+	if s := InputSummary(json.RawMessage(`{"command":7,"path":"x"}`)); s != "x" {
+		t.Errorf("summary with a command that is no text = %q", s)
 	}
 	if s := InputSummary(json.RawMessage(`{"other":1}`)); s != "" {
 		t.Errorf("summary = %q, want empty", s)

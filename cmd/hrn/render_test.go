@@ -95,6 +95,15 @@ func TestRendererLongToolInputMasksAfterCompacting(t *testing.T) {
 	}
 }
 
+func TestRendererShowsToolNumbersAsSent(t *testing.T) {
+	var b strings.Builder
+	r := &renderer{out: &b}
+	r.Event(agent.Event{Kind: agent.EventToolCall, Tool: "mcp", Input: json.RawMessage(`{"id": 9007199254740993, "wide": 1e400}`)})
+	if !strings.Contains(b.String(), `{"id":9007199254740993,"wide":1e400}`) {
+		t.Errorf("tool line = %q; want the numbers as sent", b.String())
+	}
+}
+
 func TestRendererLongResultKeepsLineCount(t *testing.T) {
 	text := strings.Repeat(strings.Repeat("x", 99)+"\n", 512)
 	var b strings.Builder

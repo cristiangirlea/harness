@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -92,7 +91,7 @@ func (r *renderer) Event(e agent.Event) {
 		r.newline()
 		summary := e.Text
 		if summary == "" && len(e.Input) > 0 {
-			summary = printable(compactJSON(e.Input, 120))
+			summary = printable(tools.OneLine(mask.Text(tools.CompactJSON(e.Input)), 120))
 		}
 		r.write(r.c(cyan, "→ "+e.Tool) + " " + tools.OneLine(summary, 160) + "\n")
 	case agent.EventToolResult:
@@ -144,15 +143,6 @@ func (r *renderer) Summary(runID string, res agent.Result) {
 		status, res.Backend, res.Model, res.Turns, human(res.InputTokens), human(res.OutputTokens), human(res.CacheRead), missing,
 		cost, res.Duration.Round(100_000_000))) + "\n")
 	r.write(r.c(dim, "run "+runID) + "\n")
-}
-
-func compactJSON(raw json.RawMessage, n int) string {
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return tools.OneLine(mask.Text(string(raw)), n)
-	}
-	b, _ := json.Marshal(v)
-	return tools.OneLine(mask.Text(string(b)), n)
 }
 
 func human(n int64) string {
