@@ -2,7 +2,6 @@ package eval
 
 import (
 	"fmt"
-	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/report"
 )
 
@@ -243,18 +242,9 @@ func taskTokens(t report.TaskUsage) (int64, bool) {
 	for _, a := range t.Attempts {
 		v, k, e := a.ModelTokens()
 		n += v
-		known = known && k && !e && (a.Usage != nil || endedItself(a))
+		known = known && k && !e && a.WholeUsage()
 	}
 	return n, known
-}
-
-// endedItself tells whole token totals from those of a run that was cut off, when no metadata says which they are.
-func endedItself(r agent.Result) bool {
-	switch r.Status {
-	case agent.StatusOK, agent.StatusMaxTurns, agent.StatusBudget, agent.StatusRefused, agent.StatusInvalidOutput:
-		return true
-	}
-	return false
 }
 
 // Fewer than two nonempty repeats cannot measure baseline noise.

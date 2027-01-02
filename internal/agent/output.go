@@ -145,6 +145,8 @@ func combineOutputUsage(next *Result, first Result) {
 	_, knownB, estB := next.ModelTokens()
 	_, costA, _ := first.KnownCost()
 	_, costB, _ := next.KnownCost()
+	// Claude and gemini take their counters only from the final report, so a failed run's are whole too.
+	whole := next.WholeUsage() || next.Backend == "claude" || next.Backend == "gemini"
 	a, _ := first.InputAccounting()
 	b, _ := next.InputAccounting()
 	meta := &UsageMetadata{InputSemantics: b, Status: "missing", CostStatus: "missing"}
@@ -152,7 +154,7 @@ func combineOutputUsage(next *Result, first Result) {
 		calls := *first.Usage.Calls + *next.Usage.Calls
 		meta.Calls = &calls
 	}
-	if knownA && knownB && a == b {
+	if whole && knownA && knownB && a == b {
 		meta.Status = "reported"
 		if estA || estB {
 			meta.Status = "estimated"
@@ -160,7 +162,7 @@ func combineOutputUsage(next *Result, first Result) {
 	}
 	next.CostUSD += first.CostUSD
 	next.CostEstimate = first.CostEstimate || next.CostEstimate
-	if costA && costB {
+	if whole && costA && costB {
 		meta.CostStatus = "reported"
 		if next.CostEstimate {
 			meta.CostStatus = "estimated"
