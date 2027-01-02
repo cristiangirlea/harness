@@ -55,7 +55,7 @@ func runCommand() Tool {
 		},
 		Required: []string{"command"},
 		Effect:   EffectExec,
-		Summary:  summaryOf("command"),
+		Summary:  summaryOf(func(a in) string { return a.Command }),
 		Refuse: func(ws *Workspace, raw json.RawMessage) string {
 			args, err := decode[in](raw)
 			if err != nil {

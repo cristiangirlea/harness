@@ -143,3 +143,19 @@ func TestShowHeaderDisplaysRouteNote(t *testing.T) {
 		t.Fatalf("missing note beneath route: %q", b.String())
 	}
 }
+
+func TestTheApprovalPromptShowsTheWholeCommand(t *testing.T) {
+	ask := func(s string) string {
+		return approvalPrompt(agent.ApprovalRequest{Tool: "run_command", Summary: s})
+	}
+	if got, want := ask("ls"), "\n\x1b[33mallow run_command?\x1b[0m ls [y/N] "; got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
+	}
+	if got := ask(strings.Repeat("x", 400) + "; rm -r build"); !strings.Contains(got, "; rm -r build") {
+		t.Errorf("the end of a long command is missing: %q", got)
+	}
+	got := ask("echo hi # note\nrm -r build\n\x1b[2A")
+	if want := " \n  | echo hi # note\n  | rm -r build\n  | \uFFFD[2A\n [y/N] "; !strings.HasSuffix(got, want) {
+		t.Errorf("prompt = %q, want it to end %q", got, want)
+	}
+}

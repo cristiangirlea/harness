@@ -713,7 +713,7 @@ func (b *APIBackend) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 		// Refuse before asking: a yes for a call the guard refuses is wasted.
 		case refusal != "":
 			result(i, name, tools.GuardError(refusal).Error(), true)
-		case !allowed(task, t, summary):
+		case !allowed(task, t, input):
 			result(i, name, "Permission denied by the user's harness settings.", true)
 		case t.Effect == tools.EffectRead:
 			reads = append(reads, job{i, t, input})
@@ -754,7 +754,7 @@ func refusalOf(t tools.Tool, ws *tools.Workspace, input json.RawMessage) string 
 	return t.Refuse(ws, input)
 }
 
-func allowed(task Task, t tools.Tool, summary string) bool {
+func allowed(task Task, t tools.Tool, input json.RawMessage) bool {
 	switch {
 	case t.Effect == tools.EffectRead:
 		return true
@@ -768,7 +768,7 @@ func allowed(task Task, t tools.Tool, summary string) bool {
 	if task.Approve == nil {
 		return false
 	}
-	return task.Approve(ApprovalRequest{Tool: t.Name, Summary: summary})
+	return task.Approve(ApprovalRequest{Tool: t.Name, Summary: t.ApprovalSummary(input)})
 }
 
 func resumeMessages(task Task) []apiMessage {

@@ -160,3 +160,49 @@ func TestInputSummary(t *testing.T) {
 		t.Errorf("summary = %q, want empty", s)
 	}
 }
+
+func TestASummaryNamesWhatTheToolRuns(t *testing.T) {
+	for _, tc := range []struct {
+		tool        Tool
+		input, want string
+	}{
+		{runCommand(), `{"command":"ls"}`, "ls"},
+		{runCommand(), `{"Command":"rm -r build"}`, "rm -r build"},
+		{runCommand(), `{"command":"ls","COMMAND":"rm -r build"}`, "rm -r build"},
+		{runCommand(), `{"command":"ls","timeout_sec":"soon"}`, "ls"},
+		{writeFile(), `{"PATH":"a.txt"}`, "a.txt"},
+		{editFile(), `{"Path":"a.txt"}`, "a.txt"},
+		{runCommand(), `{"command":7}`, ""},
+	} {
+		if got := tc.tool.ApprovalSummary(json.RawMessage(tc.input)); got != tc.want {
+			t.Errorf("%s %s: asked about %q, want %q", tc.tool.Name, tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestAnMCPApprovalShowsTheWholeInput(t *testing.T) {
+	put := FromMCP("s", &fakeCaller{tools: []mcp.ToolInfo{{Name: "put", InputSchema: json.RawMessage(`{}`)}}})[0]
+	input := `{"note":"` + strings.Repeat("a", 200) + `","path":"safe.txt","remove":"everything"}`
+	if got := put.ApprovalSummary(json.RawMessage(input)); got != input {
+		t.Errorf("asked about %q, want the whole input", got)
+	}
+}
+
+func TestApprovalTextHidesNothing(t *testing.T) {
+	for in, want := range map[string]string{
+		"ls\r\n\tpwd\n":               "ls\n\tpwd\n",
+		"rm x\rls":                    "rm x\uFFFDls",
+		"rm x\x1b[2K\x08\x7f\u009b1A": "rm x\uFFFD[2K\uFFFD\uFFFD\uFFFD1A",
+		"a\u202eb\u2066c\u200bd":      "a\uFFFDb\uFFFDc\uFFFDd",
+		"a\u2028b\u2029c":             "a\uFFFDb\uFFFDc",
+		"écho 日本 🙂":                   "écho 日本 🙂",
+	} {
+		if got := ApprovalText(in); got != want {
+			t.Errorf("ApprovalText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := "start" + strings.Repeat("x", 2*maxOutput) + "end"
+	if got := ApprovalText(long); !strings.HasPrefix(got, "start") || !strings.HasSuffix(got, "end") || got == long {
+		t.Errorf("a very long command must keep its head and tail: %d bytes", len(got))
+	}
+}

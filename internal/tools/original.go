@@ -381,7 +381,7 @@ func ReadOriginal() Tool {
 			"lines":   str("Optional line range a-b, 1-based, inclusive."),
 			"pointer": str("Optional RFC 6901 JSON pointer such as /items/3/name, for an original that is one JSON value; ~1 is / and ~0 is ~ in a key."),
 		},
-		Required: []string{"handle"}, Effect: EffectRead, Summary: summaryOf("handle"),
+		Required: []string{"handle"}, Effect: EffectRead, Summary: summaryOf(func(a in) string { return a.Handle }),
 		Run: func(ctx context.Context, w *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)
 			if err != nil {

@@ -929,8 +929,8 @@ func approver(ctx context.Context, call mcp.Call, runID string) func(agent.Appro
 			} `json:"content"`
 		}
 		params := map[string]any{
-			// Truncate keeps the summary's head and tail; never cut it further, as it is what is approved.
-			"message": fmt.Sprintf("hrn run %s wants to run %s:\n%s", runID, req.Tool, tools.Truncate(req.Summary)),
+			// ApprovalText keeps the summary's head and tail; never cut it further, as it is what is approved.
+			"message": fmt.Sprintf("hrn run %s wants to run %s:\n%s", runID, req.Tool, tools.ApprovalText(req.Summary)),
 			"requestedSchema": map[string]any{
 				"type":       "object",
 				"properties": map[string]any{"approve": map[string]any{"type": "boolean", "title": "Allow"}},
@@ -946,7 +946,7 @@ func approver(ctx context.Context, call mcp.Call, runID string) func(agent.Appro
 		if allowed {
 			decision = "allowed"
 		}
-		call.Progress(fmt.Sprintf("%s %s: %s", decision, req.Tool, tools.OneLine(req.Summary, 120)))
+		call.Progress(fmt.Sprintf("%s %s: %s", decision, req.Tool, tools.OneLine(tools.ApprovalText(req.Summary), 120)))
 		return allowed
 	}
 }

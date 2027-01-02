@@ -150,7 +150,7 @@ func (d *durableAPI) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 			runErr = fmt.Errorf("tool input was not valid JSON: %s", invalid[id])
 		case refusal != "":
 			runErr = tools.GuardError(refusal)
-		case !allowed(task, tool, summary):
+		case !allowed(task, tool, input):
 			runErr = errors.New("Permission denied by the user's harness settings.")
 		default:
 			d.checkpoint.Pending = &PendingOperation{Kind: "tool", ID: id, Tool: name, Input: input}

@@ -779,3 +779,23 @@ func TestDurableTaskDigestIsPinned(t *testing.T) {
 		t.Fatalf("task identity digest changed; stored checkpoints would stop matching: got %s want %s", got, want)
 	}
 }
+
+func TestAPersonIsAskedAboutTheCommandThatRuns(t *testing.T) {
+	for name, durable := range map[string]bool{"local": false, "durable": true} {
+		t.Run(name, func(t *testing.T) {
+			backend, task, fake, _ := durableFixture(t, &checkpointStore{})
+			backend.Tools = NewAPIBackend().Tools
+			fake.turns = [][]string{toolTurn("write-1", "write_file", `{"PATH":"real.txt","content":"x"}`), textTurn("done")}
+			if !durable {
+				task.Durable = nil
+			}
+			task.Mode = ModeAsk
+			var asked []ApprovalRequest
+			task.Approve = func(req ApprovalRequest) bool { asked = append(asked, req); return false }
+			Run(context.Background(), backend, task, func(Event) {})
+			if len(asked) != 1 || asked[0] != (ApprovalRequest{Tool: "write_file", Summary: "real.txt"}) {
+				t.Errorf("asked about %+v, want the file write_file would write", asked)
+			}
+		})
+	}
+}

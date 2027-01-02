@@ -17,6 +17,11 @@ filesystem sandbox; see [agy's mappings](backends.md#backends).
 When the prompt comes from stdin there is no terminal to ask, so anything needing
 approval is denied.
 
+The question carries the whole command or path, read from the input the same way the tool reads it,
+and for an MCP tool its whole input. Each line of a command with several lines starts with `|`.
+Control characters and characters that hide or reorder text appear as `�`. Only a text over 30,000
+bytes loses its middle, and a note in it says so.
+
 ### api tools
 
 `read_file`, `list_files` (glob with `**`), `grep` (RE2), `write_file`, `edit_file`
