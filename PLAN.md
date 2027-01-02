@@ -297,6 +297,23 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02: #1154, hrn's MCP client and the remote tools decode structured results with
+  `json.Number` (PR #1179), so whatever reads `StructuredContent` gets that type where it got
+  float64. A resumed API run can still round a number in a tool call (#1180).
+- 2027-01-02: #1178, one helper, `tools.CompactJSON`, writes a tool call's arguments for the approval
+  prompt, the run display and the watch page (PR #1184). Numbers keep the form they were sent in, so
+  `0.10` is no longer shown as `0.1`.
+- 2027-01-02: #1006, `hrn show` has its own exit codes for a missing run (4) and for one whose record
+  cannot be read (3) (PR #1185). A runs folder that is missing or unreadable stays 1: every run looks
+  missing then, and a caller must not take that for a run that is gone.
+- 2027-01-02: #991, the feed test no longer depends on two items overlapping by chance (PR #1181):
+  the first holds its slot until a second runs, within 20 seconds.
+- 2027-01-02: #1144, the bot display test backdates the run's recorded start by a minute (PR #1182),
+  so a clock that steps or ticks coarsely no longer decides it.
+- 2027-01-02: #995, four tests that stop a proxy or server check its own listener, which answers a
+  second close with `net.ErrClosed` (PR #1183). Dialling the freed port could reach another test. The
+  one in `internal/agent` cannot reach the listener: it checks that whatever answers on the port no
+  longer knows the run's token.
 - 2027-01-01: #1174, a verification receipt's partial file has a random name (PR #1176), so one that
   Windows would not remove no longer stops the second publish of a canceled verification. The link
   still keeps a receipt from being replaced. A partial left behind stays in the folder and is never
