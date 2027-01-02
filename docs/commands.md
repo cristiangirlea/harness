@@ -556,7 +556,10 @@ have no entries and a non-empty revision; its other fields are kept. Heading
 sections merge below `-min-words` (100), split above `-max-words` (800) or 16384
 bytes, and overlap by `-overlap-words` (40) when split. Keys carry the relative
 path and heading ancestry, sources carry `path@revision`, and evidence records
-the limits. Review the resulting entries and import as before. Ranking
+the limits. Identifiers the import's deny list refuses, such as `.env`, are left
+out, and stderr names the entry and the pattern. It also names entries whose key,
+source or content the import would refuse: edit or drop those. Review the
+resulting entries and import as before. Ranking
 `simple-rare-floor-v4` keeps keys weighted above content. For versions of 20 or
 more entries it ignores words found in more than 25% of entries, scores each other
 matching word by its rarity (doubled in the key), and returns no context below a
