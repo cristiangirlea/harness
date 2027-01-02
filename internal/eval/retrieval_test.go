@@ -2,6 +2,7 @@ package eval
 
 import (
 	"encoding/json"
+	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/report"
 	"math"
 	"os"
@@ -200,12 +201,13 @@ func TestRetrievalSuppliedEvidenceCannotBecomeMeasuredSavings(t *testing.T) {
 }
 
 func TestRetrievalMissingAndPartialEvidenceCannotSupportClaims(t *testing.T) {
-	for _, status := range []string{"missing", "partial", ""} {
+	for _, status := range []string{"missing", "partial", "estimated", ""} {
 		m, s, _ := RetrievalFixture()
 		m.EvidenceKind = "measured"
 		m.Spec.Matrix[1].RetrievalVersion = "v_fixture"
 		if status == "" {
-			s[1].Usage.Attempts[0].Usage = nil
+			r := &s[1].Usage.Attempts[0]
+			r.Usage, r.InputTokens, r.OutputTokens, r.CacheRead, r.CacheWrite = nil, 0, 0, 0, 0
 		} else {
 			s[1].Usage.Attempts[0].Usage.Status = status
 		}
@@ -218,6 +220,42 @@ func TestRetrievalMissingAndPartialEvidenceCannotSupportClaims(t *testing.T) {
 		}
 		if out.Gate == "pass" || out.CostSavingsSupported || out.TokenSavingsSupported || out.ComparablePairs != 29 {
 			t.Fatal("partial usage accepted")
+		}
+	}
+}
+
+func TestRetrievalCountsRunsThatReportTokensWithoutUsageMetadata(t *testing.T) {
+	m, s, err := RetrievalFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Spec.Matrix {
+		m.Spec.Matrix[i].Backend = "claude"
+	}
+	for i := range s {
+		// Claude reports cache reads beside the input tokens, not within them.
+		r := &s[i].Usage.Attempts[0]
+		r.Backend, r.Usage = "claude", nil
+		r.InputTokens, r.OutputTokens, r.CacheRead, r.CacheWrite = 100, 50, 800, 50
+	}
+	z, c := int64(0), 0.0
+	p := report.Overhead{ModelTokens: &z, CostUSD: &c}
+	out, err := CompareRetrieval(m, s, p, p, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ComparablePairs != 30 || out.BaselineMedian == nil || *out.BaselineMedian != 1000 {
+		t.Fatalf("%d comparable pairs with median %v, want 30 with 1000", out.ComparablePairs, out.BaselineMedian)
+	}
+
+	// A run that was cut off holds the tokens of its finished steps only.
+	for status, want := range map[agent.Status]int{
+		agent.StatusMaxTurns: 30, agent.StatusBudget: 30, agent.StatusRefused: 30, agent.StatusInvalidOutput: 30,
+		agent.StatusTimeout: 29, agent.StatusCanceled: 29, agent.StatusError: 29,
+	} {
+		s[1].Usage.Passed, s[1].Usage.Attempts[0].Status = false, status
+		if out, err := CompareRetrieval(m, s, p, p, 1); err != nil || out.ComparablePairs != want {
+			t.Errorf("one run ended %s: %d comparable pairs (%v), want %d", status, out.ComparablePairs, err, want)
 		}
 	}
 }

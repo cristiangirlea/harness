@@ -46,7 +46,8 @@ to every prompt.
   PR #843.
 - **#825, not blocking:** until it lands, the review step drops refused identifiers and entries by
   hand and lists them in the report.
-- **#826:** only for a later claude arm.
+- **#826:** only for a later claude arm. Done: `compare` counts runs that report tokens without
+  `usage_metadata`.
 - **Go/no-go:** rerun step 0 at the pilot revision (still free). Go only if at least 4 of the 7
   corpus-answerable tasks get their answer's file in the packet, and at least one of the three
   no-answer tasks gets an empty packet. Otherwise report the preview and stop: the runs would
