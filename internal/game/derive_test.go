@@ -11,13 +11,16 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/batch"
 	"github.com/cristiangirlea/harness/internal/eval"
 	"github.com/cristiangirlea/harness/internal/runlog"
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 func writeJSON(t *testing.T, path string, v any) {
@@ -690,6 +693,93 @@ func TestRebuildAddsEachEventOnceAndKeepsThoseWhoseRecordIsGone(t *testing.T) {
 	}
 	if after := ledgerBytes(t); !bytes.Equal(after, first) {
 		t.Fatalf("a rebuild after the run was deleted changed the ledger:\n%s", after)
+	}
+}
+
+func TestHelperLedgerFold(t *testing.T) {
+	if os.Getenv("HRN_TEST_LEDGER_FOLD") != "1" {
+		return
+	}
+	var records Records
+	for i := range 2000 {
+		rec := run(t, fmt.Sprint(i), "claude", "", "2026-10-26T10:00:00Z", agent.StatusOK)
+		rec.Done = true
+		rec.Task.Purpose, rec.Result.Final = "review", "No defects."
+		records.Runs = append(records.Runs, rec)
+	}
+	if err := Fold(records); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentFoldsWriteEachKeyOnce(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() {
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperLedgerFold$")
+			cmd.Env = append(os.Environ(), "HRN_TEST_LEDGER_FOLD=1")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("fold: %v: %s", err, out)
+			}
+		})
+	}
+	workers.Wait()
+	// Load hides duplicate keys, so check the physical lines too.
+	data, err := os.ReadFile(ledgerPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, broken, err := Load()
+	if lines := bytes.Count(data, []byte("\n")); err != nil || broken != 0 || len(got) != 2000 || lines != len(got) {
+		t.Fatalf("%d lines, %d keys, %d broken, err %v", lines, len(got), broken, err)
+	}
+}
+
+func TestFoldSharesTheLockWaitBetweenEventsAndBadges(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var records Records
+	for i := range 20 {
+		rec := run(t, fmt.Sprint(i), "claude", "", "2026-10-26T10:00:00Z", agent.StatusOK)
+		rec.Done, rec.Task.Timeout = true, agent.Duration(time.Minute)
+		records.Runs = append(records.Runs, rec)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		hold := func() func() {
+			unlock, ok, err := ws.TryLock(ledgerPath() + ".lock")
+			if err != nil || !ok {
+				t.Fatalf("taking the ledger lock: %v", err)
+			}
+			return unlock
+		}
+		start := time.Now()
+		time.AfterFunc(200*time.Millisecond, hold())
+		err := fold(records, func() ([]Event, int, error) {
+			time.Sleep(time.Second) // Reading the ledger must not spend the lock wait.
+			t.Cleanup(hold())
+			return Load()
+		})
+		if err == nil || !strings.Contains(err.Error(), "waited") {
+			t.Fatalf("badge: got %v, want a lock timeout", err)
+		}
+		if waited := time.Since(start) - time.Second; waited != 250*time.Millisecond {
+			t.Fatalf("the two appends waited %s, want 250ms total", waited)
+		}
+	})
+	if data := ledgerBytes(t); bytes.Count(data, []byte("\n")) != 20 || bytes.Contains(data, []byte("badge:")) {
+		t.Fatal("expected only the 20 source events before retry")
+	}
+	if err := Fold(records); err != nil {
+		t.Fatal(err)
+	}
+	data := ledgerBytes(t)
+	if bytes.Count(data, []byte("\n")) != 21 || bytes.Count(data, []byte("badge:budget-keeper")) != 1 {
+		t.Fatalf("retry should leave 20 source rows and one badge: %s", data)
 	}
 }
 

@@ -4,6 +4,7 @@ package game
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/cristiangirlea/harness/internal/runlog"
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 const (
@@ -99,11 +101,31 @@ func Load() (events []Event, unreadable int, err error) {
 	}
 }
 
+const ledgerLockWait = 250 * time.Millisecond
+
 // Append adds the events whose key the ledger lacks and returns how many it added.
 func Append(events []Event) (int, error) {
+	remaining := ledgerLockWait
+	return appendWithBudget(events, &remaining)
+}
+
+func appendWithBudget(events []Event, remaining *time.Duration) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return 0, err
+	}
+	// Two folds must check for existing keys under the same lock as the append.
+	path := ledgerPath() + ".lock"
+	start := time.Now()
+	unlock, err := ws.LockWithTimeout(context.Background(), path, 0o600, *remaining)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	// Reading, writing and scoring the ledger must not spend the next append's wait.
+	*remaining = max(0, *remaining-time.Since(start))
 	old, _, err := Load()
 	if err != nil {
 		return 0, err
@@ -127,9 +149,6 @@ func Append(events []Event) (int, error) {
 	}
 	if n == 0 {
 		return 0, nil
-	}
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return 0, err
 	}
 	if f, err := os.Open(ledgerPath()); err == nil {
 		info, statErr := f.Stat()

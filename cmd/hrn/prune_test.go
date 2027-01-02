@@ -13,6 +13,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/eval"
 	"github.com/cristiangirlea/harness/internal/game"
 	"github.com/cristiangirlea/harness/internal/runlog"
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 func writeJSONFile(t *testing.T, path string, v any) {
@@ -234,6 +235,33 @@ func TestPruneDeletesNothingWhenTheLedgerCannotTakeTheRecords(t *testing.T) {
 	for _, p := range paths {
 		if !pathExists(p) {
 			t.Errorf("%s was removed although the ledger could not take it", p)
+		}
+	}
+}
+
+func TestALockedLedgerStopsStatsBeforeOutputAndPruneBeforeDeletion(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HRN_HOME", home)
+	_, _, paths := oldRecords(t, home)
+	if err := os.MkdirAll(game.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, ok, err := ws.TryLock(filepath.Join(game.Dir(), "events.jsonl.lock"))
+	if err != nil || !ok {
+		t.Fatalf("taking the ledger lock: %v", err)
+	}
+	defer unlock()
+	out, err := captureStdout(t, func() error { return cmdBot([]string{"stats", "--json"}) })
+	if err == nil || !strings.Contains(err.Error(), "waited") || len(out) != 0 {
+		t.Fatalf("stats returned %q, %v, want no output and a lock timeout", out, err)
+	}
+	_, err = captureStdout(t, func() error { return cmdPrune([]string{"--older-than", "30d"}) })
+	if err == nil || !strings.Contains(err.Error(), "waited") || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Fatalf("prune returned %v, want a refusal after a lock timeout", err)
+	}
+	for _, path := range paths {
+		if !pathExists(path) {
+			t.Errorf("prune removed %s while the ledger was locked", path)
 		}
 	}
 }
