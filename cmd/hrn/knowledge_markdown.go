@@ -17,7 +17,7 @@ import (
 	"github.com/cristiangirlea/harness/internal/retrieval"
 )
 
-func runKnowledgeMarkdown(args []string, out io.Writer) error {
+func runKnowledgeMarkdown(args []string, out, notes io.Writer) error {
 	fs := flag.NewFlagSet("knowledge markdown", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	request := fs.String("request", "", "base import request")
@@ -41,10 +41,39 @@ func runKnowledgeMarkdown(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	screenMarkdownEntries(entries, notes)
 	in.Entries = entries
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(in)
+}
+
+// screenMarkdownEntries drops the identifiers the import would refuse, and names the entries it would refuse.
+func screenMarkdownEntries(entries []retrieval.Entry, notes io.Writer) {
+	for i := range entries {
+		e := &entries[i]
+		name := fmt.Sprintf("entry %d", i+1)
+		keyPattern := retrieval.UnsafeText(e.Key, true)
+		if keyPattern == "" {
+			name += fmt.Sprintf(" (%q)", e.Key)
+		}
+		kept := []string{}
+		for _, id := range e.Identifiers {
+			if pattern := retrieval.UnsafeText(id, true); pattern != "" {
+				fmt.Fprintf(notes, "%s: left out an identifier that the import refuses (%q)\n", name, pattern)
+				continue
+			}
+			kept = append(kept, id)
+		}
+		e.Identifiers = kept
+		for _, field := range []struct{ name, pattern string }{
+			{"key", keyPattern}, {"source", retrieval.UnsafeText(e.Source, true)}, {"content", retrieval.UnsafeText(e.Content, false)},
+		} {
+			if field.pattern != "" {
+				fmt.Fprintf(notes, "%s: the import refuses its %s (%q); edit or drop the entry\n", name, field.name, field.pattern)
+			}
+		}
+	}
 }
 
 type markdownSection struct {

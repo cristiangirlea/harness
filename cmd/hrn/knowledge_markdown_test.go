@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,7 +175,7 @@ func TestKnowledgeMarkdownRefusesInvalidRequestsAndBounds(t *testing.T) {
 		if err := os.WriteFile("base.json", []byte(base), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := runKnowledgeMarkdown([]string{"-request", "base.json", "doc.md"}, &bytes.Buffer{}); err == nil {
+		if err := runKnowledgeMarkdown([]string{"-request", "base.json", "doc.md"}, io.Discard, io.Discard); err == nil {
 			t.Fatal("bad base accepted")
 		}
 	}
@@ -236,6 +237,59 @@ func TestMarkdownIdentifiersComeFromCodeSpansAndPaths(t *testing.T) {
 	got := markdownIdentifiers(text.String())
 	if len(got) != 32 || got[31] != "ID_31" {
 		t.Fatalf("identifier cap = %#v", got)
+	}
+}
+
+func TestKnowledgeMarkdownLeavesOutWhatTheImportRefusesAndSaysSo(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := os.Mkdir(".git", 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"base.json": `{"revision":"revision"}`,
+		"doc.md": "# Setup\nCopy `.env.example` to `.env`, then run `go test ./...`.\n" +
+			"# Call\nSend `Authorization: Bearer fixture` to `src/api.go`.\n" +
+			"# ghp_fixture\nA heading.\n",
+	} {
+		if err := os.WriteFile(name, []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, notes bytes.Buffer
+	if err := runKnowledgeMarkdown([]string{"-request", "base.json", "-min-words", "1", "doc.md"}, &out, &notes); err != nil {
+		t.Fatal(err)
+	}
+	var in retrieval.Import
+	if err := json.Unmarshal(out.Bytes(), &in); err != nil {
+		t.Fatalf("stdout is not only JSON: %v", err)
+	}
+	if len(in.Entries) != 3 {
+		t.Fatalf("%d entries, want 3", len(in.Entries))
+	}
+	if got := strings.Join(in.Entries[0].Identifiers, "|"); got != "go test ./...|./..." {
+		t.Errorf("identifiers = %q", got)
+	}
+	want := `entry 1 ("doc.md > Setup"): left out an identifier that the import refuses (".env.*")
+entry 1 ("doc.md > Setup"): left out an identifier that the import refuses (".env")
+entry 2 ("doc.md > Call"): left out an identifier that the import refuses ("authorization: bearer ")
+entry 2 ("doc.md > Call"): the import refuses its content ("authorization: bearer "); edit or drop the entry
+entry 3: the import refuses its key ("ghp_"); edit or drop the entry
+entry 3: the import refuses its content ("ghp_"); edit or drop the entry
+`
+	if notes.String() != want {
+		t.Errorf("stderr:\n%swant:\n%s", notes.String(), want)
+	}
+	// What is left imports, apart from the entries named above.
+	for _, e := range in.Entries[:1] {
+		for _, text := range append([]string{e.Key, e.Source}, e.Identifiers...) {
+			if pattern := retrieval.UnsafeText(text, true); pattern != "" {
+				t.Errorf("%q still matches %q", text, pattern)
+			}
+		}
+		if pattern := retrieval.UnsafeText(e.Content, false); pattern != "" {
+			t.Errorf("the content still matches %q", pattern)
+		}
 	}
 }
 
