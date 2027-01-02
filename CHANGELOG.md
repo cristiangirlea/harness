@@ -85,6 +85,16 @@ All notable changes to this project are documented in this file. The format foll
 - `hrn retrieval compare` counts a run that ended `invalid_output` as a task that did not pass, where it
   used to stop. It still stops at a `limited` run, and now says that a usage limit ended it
   ([commands](docs/commands.md)).
+- `hrn update` exits 1 when a copy cannot say its version, also with `--rollback` or `--dry-run`. It
+  used to exit 0, and a copy that hung was skipped as if it were another program
+  ([commands](docs/commands.md#hrn-update)).
+- The Windows installer no longer gives up when another program, such as a scanner, has the download or
+  `hrn.exe` open for a moment: it tries again for about three seconds.
+- An agy run that timed out, was canceled or failed before its result no longer reports the tokens of its
+  finished steps as the whole run; its usage is `missing`. The same goes for the sum of a run and an
+  answer repair that was cut off, cost included ([run records](docs/run-records.md)).
+- `hrn a2a serve` reports a run that ended `invalid_output` as failed instead of answering HTTP 500
+  ([commands](docs/commands.md)).
 
 ### Security
 

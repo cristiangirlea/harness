@@ -297,6 +297,11 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02: #1193, a copy that prints nothing for `version` within 20 seconds counts as failed; one that
+  prints anything else is another program and is left out (PR #1210).
+- 2027-01-02: #1188, `Result.WholeUsage` says which endings have whole counters without metadata, for the
+  retrieval comparison and answer repairs (PR #1208). Claude and gemini repairs are always whole, since
+  they report only at the end. opencode and api runs that are cut off still carry no marker.
 - 2027-01-02: #1197, an update or rollback locks the copy's folder and reads the version again once it
   holds the lock (PR #1203). The lock file is never removed, since that could let two runs in. hrn v0.4.0
   and earlier do not look at it.
