@@ -223,7 +223,8 @@ func TestMarkdownIdentifiersComeFromCodeSpansAndPaths(t *testing.T) {
 		{"``NOT_SINGLE`` `OK`", []string{"OK"}},
 		{"e.g i.e 1.2 v1.2.3 go.mod AGENTS.md server/platform/store.go .gitignore .golangci.yml", []string{"go.mod", "AGENTS.md", "server/platform/store.go", ".gitignore", ".golangci.yml"}},
 		{"`e.g` `1.2` `v1.2.3`", []string{"e.g", "1.2", "v1.2.3"}},
-		{"`" + strings.Repeat("x", 257) + "`", []string{}},
+		{"`" + strings.Repeat("_", 257) + "`", []string{}},
+		{"`a` `error` `Backend` `N` `go` build `exit status 1` `max-words` `callID` `E2` `EOF` src/a", []string{"exit status 1", "max-words", "callID", "E2", "EOF", "src/a"}},
 	} {
 		got := markdownIdentifiers(tc.text)
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
@@ -282,6 +283,40 @@ entry 3: the import refuses its content ("ghp_"); edit or drop the entry
 		if pattern := retrieval.UnsafeText(e.Content, false); pattern != "" {
 			t.Errorf("the content still matches %q", pattern)
 		}
+	}
+}
+
+func TestKnowledgeMarkdownStoresNoPlainWordsAsIdentifiers(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var words strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&words, "`word%c%c` ", 'a'+i/26, 'a'+i%26)
+	}
+	for name, text := range map[string]string{
+		"base.json": `{"revision":"revision"}`,
+		"doc.md":    "# Errors\nPut `a` path `at` the `error`.\n" + words.String() + "\n`no such file` comes from `readMarkdown` in `cmd/hrn`.\n",
+	} {
+		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(".git", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, notes bytes.Buffer
+	if err := runKnowledgeMarkdown([]string{"-request", "base.json", "-min-words", "1", "doc.md"}, &out, &notes); err != nil {
+		t.Fatal(err)
+	}
+	var in retrieval.Import
+	if err := json.Unmarshal(out.Bytes(), &in); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Entries) != 1 {
+		t.Fatalf("%d entries, want 1", len(in.Entries))
+	}
+	// The plain words also no longer use up the 32 an entry may hold.
+	if got := strings.Join(in.Entries[0].Identifiers, "|"); got != "no such file|readMarkdown|cmd/hrn" {
+		t.Errorf("identifiers = %q", got)
 	}
 }
 

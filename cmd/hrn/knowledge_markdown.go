@@ -430,11 +430,17 @@ var markdownToken = regexp.MustCompile(`[A-Za-z0-9_./:\\-]+`)
 var markdownIdentifier = regexp.MustCompile(`^[A-Za-z0-9_./:\\-]+( +[A-Za-z0-9_./:\\-]+)*$`)
 var markdownExtension = regexp.MustCompile(`^(\.[A-Za-z][A-Za-z0-9_.-]*|[A-Za-z0-9_-]{2,}(\.[A-Za-z0-9_-]+)*\.[A-Za-z][A-Za-z0-9]{0,7})$`)
 
+// identifierShaped is the service's search rule: plain words such as `a` or `error` only match as text there.
+func identifierShaped(s string) bool {
+	return strings.ContainsAny(s, " _./:\\-0123456789") ||
+		len(s) > 1 && strings.ContainsAny(s[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+}
+
 func markdownIdentifiers(content string) []string {
 	ids := []string{}
 	seen := map[string]bool{}
 	add := func(s string) {
-		if len(s) <= 256 && markdownIdentifier.MatchString(s) && !seen[s] {
+		if len(s) <= 256 && markdownIdentifier.MatchString(s) && identifierShaped(s) && !seen[s] {
 			seen[s] = true
 			ids = append(ids, s)
 		}
