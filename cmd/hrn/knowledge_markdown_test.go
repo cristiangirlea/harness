@@ -224,6 +224,7 @@ func TestMarkdownIdentifiersComeFromCodeSpansAndPaths(t *testing.T) {
 		{"e.g i.e 1.2 v1.2.3 go.mod AGENTS.md server/platform/store.go .gitignore .golangci.yml", []string{"go.mod", "AGENTS.md", "server/platform/store.go", ".gitignore", ".golangci.yml"}},
 		{"`e.g` `1.2` `v1.2.3`", []string{"e.g", "1.2", "v1.2.3"}},
 		{"`" + strings.Repeat("_", 257) + "`", []string{}},
+		{"`-` `/` `2` `--` `...` `\\\\` `./...` `stream_limit` `env:` `src\\a`", []string{"./...", "stream_limit", "env:", "src\\a"}},
 		{"`a` `error` `Backend` `N` `go` build `exit status 1` `max-words` `callID` `E2` `EOF` src/a", []string{"exit status 1", "max-words", "callID", "E2", "EOF", "src/a"}},
 	} {
 		got := markdownIdentifiers(tc.text)

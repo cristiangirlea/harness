@@ -62,7 +62,6 @@
     "golang.org/x/sys",
     "internal/agent/api_test.go",
     "ANTHROPIC_API_KEY",
-    "/",
     "ANTHROPIC_AUTH_TOKEN",
     "scripts/api-check.sh",
     "hrn run",
@@ -151,7 +150,6 @@
     ".md",
     "scripts/verify.sh",
     "docs/",
-    "/",
     "server/README.md",
     "server/deploy/README.md",
     "SECURITY.md",
@@ -402,7 +400,6 @@
     "HRN_SERVER_URL",
     "HRN_TENANT_TOKEN",
     "HRN_SERVER_CA_FILE",
-    "/",
     ".envrc",
     "docs/.environment.md",
     "review_evidence",
@@ -460,8 +457,6 @@
    "source": "docs/commands.md@014b9290d9eba27dea226832da6a11cf72162186",
    "evidence": "markdown section; min-words=100 max-words=800 overlap-words=40",
    "identifiers": [
-    "/",
-    "-",
     "feed.md",
     "--worker",
     "worker-protocol.md",
@@ -485,13 +480,15 @@
     "hrn version",
     "go install",
     "git worktree",
-    "\\",
     "hrn watch",
     "--rollback",
     "run-records.md",
     "simple\\",
     "technical\\",
-    "watch.md"
+    "watch.md",
+    "https://HOST",
+    "TEAM.cloudflareaccess.com",
+    "--lan"
    ]
   },
   {
@@ -502,7 +499,6 @@
    "identifiers": [
     "experience.md",
     "swap\\",
-    "\\",
     "got_it\\",
     "partly\\",
     "missed\\",
@@ -534,7 +530,6 @@
     "--task-file PATH",
     "--model NAME",
     "--in PATH",
-    "-",
     "--out PATH",
     "--parallel N",
     "--timeout D",
@@ -629,7 +624,6 @@
     "hrn run --continue",
     "continue_run_id",
     "--purpose",
-    "/",
     "hrn exec",
     "exec-protocol.md",
     "hrn batch show",
@@ -686,10 +680,7 @@
     "HRN_TENANT_TOKEN",
     "HRN_SERVER_CA_FILE",
     "--base-ref",
-    "/",
     "\\\\.\\",
-    "\\\\",
-    "\\",
     "NUL",
     "COM1",
     "HRN_REMOTE_MAX_COST_USD",
@@ -741,7 +732,6 @@
    "source": "docs/commands.md@014b9290d9eba27dea226832da6a11cf72162186",
    "evidence": "markdown section; min-words=100 max-words=800 overlap-words=40",
    "identifiers": [
-    "/",
     "--timeout 20m",
     "--max-cost 2.50",
     "max_cost_usd",
@@ -802,7 +792,6 @@
     "/.hrn/mcp.json",
     "owner/name",
     "take_over",
-    "/",
     "hrn/",
     "workspaces.md",
     "commands.md",
@@ -861,7 +850,6 @@
     "expect /pattern/",
     "/pattern/",
     "no\\\\b",
-    "/",
     "_test.go",
     "scripts/check.sh",
     "protect_mode",
@@ -894,7 +882,6 @@
     "TEMP",
     "TMPDIR",
     "CARGO_INCREMENTAL",
-    "0",
     "profile.dev",
     "profile.test",
     "Cargo.toml",
@@ -1022,8 +1009,7 @@
     "hrn run",
     "--purpose",
     "routed_by",
-    "hrn report --by routed",
-    "-"
+    "hrn report --by routed"
    ]
   },
   {
@@ -1049,7 +1035,6 @@
     "--by day",
     "--purpose",
     "Label: value",
-    "-",
     "internal/agent/api.go",
     "internal/agent/prices_openai.go",
     "runs_without_cost",
@@ -1098,7 +1083,6 @@
     "FAIL",
     "go test -json",
     "CSV/TSV",
-    "/",
     "result.json",
     "cache_read_tokens",
     "input_tokens",
@@ -1156,7 +1140,6 @@
     "hrn eval list",
     "did_not_start",
     "rerun_unstarted",
-    "0",
     "RerunUnstarted",
     ".u",
     "e.task.variant.r1.u1",
@@ -1168,13 +1151,11 @@
     "hrn batch rm",
     "total_cost_usd",
     "reruns_exhausted",
-    "/",
     "start_rate",
     "BackendStartRate",
     "hrn report",
     "cells_without_cost",
-    "median cost",
-    "-"
+    "median cost"
    ]
   },
   {
@@ -1186,14 +1167,12 @@
     "total_cost_usd",
     "cells_without_cost",
     "median cost",
-    "-",
     "/.hrn/evals/",
     ".json",
     "--json",
     "hrn eval list",
     "-v",
     "--keep",
-    "_",
     "no_switch"
    ]
   },
@@ -1400,7 +1379,6 @@
    "identifiers": [
     "HOME",
     "USER",
-    "/",
     "USERNAME",
     "LOGNAME",
     "PATH",
@@ -1429,7 +1407,8 @@
     "GOOGLE_CLOUD_QUOTA_PROJECT",
     "GOOGLE_CLOUD_LOCATION",
     "GOOGLE_GENAI_USE_VERTEXAI",
-    "GOOGLE_GENAI_USE_GCA"
+    "GOOGLE_GENAI_USE_GCA",
+    "GOOGLE_APPLICATION_CREDENTIALS"
    ]
   },
   {
@@ -1527,12 +1506,10 @@
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_USE_BEDROCK",
-    "/",
     "_VERTEX",
     "_FOUNDRY",
     "CODEX_API_KEY",
-    "OPENAI_API_KEY",
-    "0"
+    "OPENAI_API_KEY"
    ]
   },
   {
@@ -1632,7 +1609,6 @@
     "write_file",
     "edit_file",
     "run_command",
-    "..",
     "a/../b",
     "read_original",
     "--shape-tools",
@@ -1653,7 +1629,6 @@
     "pushInsteadOf",
     "guard-env",
     "GIT_CONFIG_COUNT",
-    "/",
     "KEY_n",
     "VALUE_n",
     "PARAMETERS",
@@ -1678,7 +1653,8 @@
     "--read-only",
     "secret-file",
     "rm-root",
-    "rm -r"
+    "rm -r",
+    "C:\\"
    ]
   },
   {
@@ -1696,7 +1672,6 @@
     "kubectl apply/delete/replace/patch/rollout",
     "apply/delete/replace/patch/rollout",
     "docker push",
-    "/",
     "tofu apply/destroy",
     "apply/destroy",
     "helm install/upgrade/uninstall",
@@ -1718,7 +1693,8 @@
     ".netrc",
     "_netrc",
     ".npmrc",
-    ".pypirc"
+    ".pypirc",
+    ".private"
    ]
   },
   {
@@ -1875,7 +1851,6 @@
     "table.variants",
     "cells_without_cost",
     "cost_counted",
-    "-",
     "median_cost_usd_passed",
     "passed_cost_known",
     "median_context_tokens_passed",
@@ -1885,7 +1860,8 @@
     "saving_threshold",
     "hrn eval setup",
     "setup_comparison",
-    "source_commit"
+    "source_commit",
+    "held_out"
    ]
   },
   {
@@ -1898,7 +1874,6 @@
     "task.json",
     "result.json",
     "route_note",
-    "/",
     "CLAUDE_CONFIG_DIR/",
     "CODEX_HOME/",
     "../",
@@ -1925,7 +1900,8 @@
     ".mcp.json",
     "/.claude.json",
     "CLAUDE_CONFIG_DIR/.claude.json",
-    "claude.ai"
+    "claude.ai",
+    "base_digest"
    ]
   },
   {
@@ -1935,7 +1911,6 @@
    "evidence": "markdown section; min-words=100 max-words=800 overlap-words=40",
    "identifiers": [
     "/.hrn/runs/",
-    "/",
     "HRN_HOME/runs",
     "HRN_HOME",
     "task.json",
@@ -1965,7 +1940,8 @@
     ".txt",
     "--shape-tools",
     "0644",
-    "read_original"
+    "read_original",
+    "/items/3/name"
    ]
   },
   {
@@ -2118,7 +2094,6 @@
     "settings.json",
     "practice_rep",
     "practice_read",
-    "/",
     "review_clean",
     "inside_ceiling",
     "routed_passed",
@@ -2132,7 +2107,8 @@
     "first:routed",
     "badge:budget-keeper",
     "badge:cheap-and-right",
-    "badge:veteran"
+    "badge:veteran",
+    "bash -n"
    ]
   },
   {
@@ -2155,7 +2131,6 @@
    "evidence": "markdown section; min-words=100 max-words=800 overlap-words=40",
    "identifiers": [
     "/.hrn/slots/1",
-    "2",
     ".hrn/.gitignore",
     "git worktree add --detach",
     "hrn gc",
@@ -2221,7 +2196,6 @@
     "origin/main",
     "upstream/main",
     "branch -r",
-    "/",
     "hrn batch merge",
     "hrn batch show"
    ]
@@ -2254,7 +2228,6 @@
     "https://github.com/owner/name/issues/N",
     "/.hrn/leases/issues/",
     ".lease",
-    "/",
     "hrn mcp",
     "hrn run",
     "--take-over",
