@@ -67,6 +67,14 @@ func peekStub(name string) stub {
 					return failed(err)
 				}
 			}
+		case "lock":
+			out, err := exec.Command("git", "-C", task.Dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock").Output()
+			if err == nil {
+				err = os.WriteFile(strings.TrimSpace(string(out)), nil, 0o644)
+			}
+			if err != nil {
+				return failed(err)
+			}
 		case "untrack":
 			if err := gitIn(task.Dir, "update-index", "--force-remove", "pkg/a_test.go"); err != nil {
 				return failed(err)
@@ -147,15 +155,75 @@ func TestAnAgentThatCommitsEverythingDoesNotCommitTheHidingAsDeletions(t *testin
 	}
 }
 
+func TestAnIndexThatCannotBeWrittenAfterTheRunFailsTheTask(t *testing.T) {
+	dir := protectedRepo(t)
+	res, _ := run(t, Spec{Dir: dir, Backend: "wb-hidden", Worktrees: WorktreesFresh, Options: agent.Options{NoSwitch: true},
+		Hide: []string{"**/*_test.go"}, Gate: []string{"exit 0"}, Tasks: []Task{{ID: "t", Prompt: "lock"}}})
+	tr := res.Tasks[0]
+	if tr.Status != StatusError || len(tr.Attempts) != 1 || len(tr.Attempts[0].Gates) != 0 || tr.Commit != "" || !strings.Contains(tr.Error, "hide: ") {
+		t.Fatalf("task: %+v", tr)
+	}
+}
+
+func TestABatchWorktreeWithMarksLeftInItIsNotRemoved(t *testing.T) {
+	dir := protectedRepo(t)
+	res, _ := run(t, Spec{Dir: dir, Backend: "wb-hidden", Worktrees: WorktreesFresh, Tasks: []Task{{ID: "t", Prompt: "look"}}})
+	wt := res.Tasks[0].Worktree
+	// As a kill leaves it: the mark is set, and the agent's own version of the file is in its place.
+	git(t, wt, "update-index", "--skip-worktree", "pkg/a_test.go")
+	if err := os.WriteFile(filepath.Join(wt, "pkg", "a_test.go"), []byte("package pkg\n// planted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removeTask(res, res.Tasks[0]); err == nil || !strings.Contains(err.Error(), "skip-worktree") {
+		t.Fatalf("removing the worktree = %v, want a refusal that names the marks", err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHidingInASparseCheckoutLeavesNoMarksBehind(t *testing.T) {
+	dir := protectedRepo(t)
+	git(t, dir, "sparse-checkout", "set", "--no-cone", "/*", "!/scripts/")
+	h, err := hideFiles(t.Context(), dir, "HEAD", []string{"**/*_test.go", "scripts/**"})
+	if err != nil || h.count() != 1 {
+		t.Fatalf("hidden %d, %v", h.count(), err)
+	}
+	if out := git(t, dir, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		t.Errorf("git status while the file is hidden: %q", out)
+	}
+	if err := h.restore(); err != nil {
+		t.Fatal(err)
+	}
+	// Git shows no mark for a file that is there, so take it away to see whether one is left.
+	if err := os.Remove(filepath.Join(dir, "pkg", "a_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	if out := git(t, dir, "status", "--porcelain"); strings.TrimSpace(out) != "D pkg/a_test.go" {
+		t.Errorf("git status after the file was deleted: %q, want the deletion", out)
+	}
+}
+
 func TestHidingLeavesTheIndexFlagsOfOtherFilesAlone(t *testing.T) {
 	dir := protectedRepo(t)
 	git(t, dir, "update-index", "--skip-worktree", "pkg/a_test.go")
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
 	h, err := hideFiles(t.Context(), dir, "HEAD", []string{"**/*_test.go", "scripts/**"})
 	if err != nil || h.count() != 2 {
 		t.Fatalf("hidden %d, %v", h.count(), err)
 	}
+	// A hook the agent wrote into a folder hrn still uses would run as hrn.
+	if open, _ := filepath.Glob(filepath.Join(temp, "*")); len(open) != 0 {
+		t.Fatalf("folders left open while the agent runs: %q", open)
+	}
 	if err := h.restore(); err != nil {
 		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(temp, "*")); len(left) != 0 {
+		t.Errorf("folders left after the restore: %q", left)
 	}
 	if out := git(t, dir, "ls-files", "-v", "pkg", "scripts"); strings.TrimSpace(out) != "S pkg/a_test.go\nH scripts/check.sh" {
 		t.Fatalf("index flags after the restore: %q", out)
@@ -490,8 +558,10 @@ func TestHidingNeverTouchesAFileOutsideTheWorktree(t *testing.T) {
 		untouched()
 	})
 	t.Run("the worktree itself swapped for a link while the agent ran", func(t *testing.T) {
-		dir := protectedRepo(t)
-		base := git(t, dir, "rev-parse", "HEAD")
+		repo := protectedRepo(t)
+		base := git(t, repo, "rev-parse", "HEAD")
+		dir := filepath.Join(t.TempDir(), "wt") // a linked worktree, as a task's is
+		git(t, repo, "worktree", "add", "-q", "--detach", dir, base)
 		outside, untouched := outsideFile(t)
 		h, err := hideFiles(context.Background(), dir, base, []string{"**/*_test.go"})
 		if err != nil || h.count() != 1 {

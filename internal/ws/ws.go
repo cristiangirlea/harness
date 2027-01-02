@@ -680,34 +680,31 @@ func changes(ctx context.Context, dir string) ([]string, error) {
 			lines = append(lines, strings.TrimSpace(l))
 		}
 	}
-	gone, err := flaggedGone(ctx, dir)
-	return append(lines, gone...), err
+	marked, err := marked(ctx, dir)
+	return append(lines, marked...), err
 }
 
-// flaggedGone names missing files that git status leaves out and a switch would not bring back,
-// as a batch that was killed while it hid files from its agent leaves them.
-func flaggedGone(ctx context.Context, dir string) ([]string, error) {
+// marked names files whose changes git status does not show, as a batch that was killed while it hid files leaves them.
+// A sparse checkout marks what it leaves out, and a switch there brings back the rest.
+func marked(ctx context.Context, dir string) ([]string, error) {
 	out, err := gitStdout(ctx, dir, "ls-files", "-v", "-z")
 	if err != nil {
 		return nil, err
 	}
-	var gone []string
-	for _, entry := range strings.Split(out, "\x00") {
+	var names []string
+	for entry := range strings.SplitSeq(out, "\x00") {
 		if len(entry) < 3 || entry[0] != 'S' && entry[0] != 's' {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(entry[2:]))); errors.Is(err, fs.ErrNotExist) {
-			gone = append(gone, entry[2:]+" (missing, marked skip-worktree)")
+		if len(names) == 0 {
+			sparse, err := gitStdout(ctx, dir, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout")
+			if err != nil || strings.TrimSpace(sparse) == "true" {
+				return nil, err
+			}
 		}
+		names = append(names, entry[2:]+" (marked skip-worktree)")
 	}
-	if len(gone) == 0 {
-		return nil, nil
-	}
-	// A sparse checkout leaves files out on purpose, and a switch there brings back the others.
-	if sparse, err := gitOut(ctx, dir, "config", "--type=bool", "--get", "core.sparseCheckout"); err == nil && sparse == "true" {
-		return nil, nil
-	}
-	return gone, nil
+	return names, nil
 }
 
 func firstFew(lines []string) string {

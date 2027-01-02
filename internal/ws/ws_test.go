@@ -398,26 +398,29 @@ func TestTakeFailingForAnotherReasonIsNoNoSlotError(t *testing.T) {
 	}
 }
 
-func TestASlotMissingAFlaggedFileIsNotCleanAndIsNotReused(t *testing.T) {
+func TestASlotWithFilesMarkedSkipWorktreeIsNotCleanAndIsNotReused(t *testing.T) {
 	f := newFixture(t)
 	slot := f.take(TakeOptions{Branch: "work", Holder: "a"}).Path
 	ctx := context.Background()
 	git(t, slot, "update-index", "--skip-worktree", "README.md")
-	if lines, err := changes(ctx, slot); err != nil || len(lines) != 0 {
-		t.Fatalf("a flagged file that is there counts as a change: %q, %v", lines, err)
-	}
-	if err := os.Remove(filepath.Join(slot, "README.md")); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := Free(ctx, slot); err == nil || !strings.Contains(err.Error(), "README.md") {
-		t.Fatalf("free with a missing flagged file: %v", err)
+	for _, state := range []string{"unchanged", "changed", "missing"} {
+		switch state {
+		case "changed":
+			f.write(slot, "README.md", "changed\n")
+		case "missing":
+			if err := os.Remove(filepath.Join(slot, "README.md")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Free(ctx, slot); err == nil || !strings.Contains(err.Error(), "README.md") {
+			t.Fatalf("free with a marked file that is %s: %v", state, err)
+		}
 	}
 	if err := os.Remove(slot + ".lease"); err != nil {
 		t.Fatal(err)
 	}
 	if next := f.take(TakeOptions{Branch: "next", Holder: "b"}).Path; samePath(next) == samePath(slot) {
-		t.Fatal("a slot that misses a file was handed out again")
+		t.Fatal("a slot with a marked file was handed out again")
 	}
 
 	// Files outside the sparse patterns are missing on purpose, and git brings back the others on a switch.

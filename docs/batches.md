@@ -192,9 +192,11 @@ that starts `hide:` and its worktree is kept. A task's `hide` replaces the spec'
 While the agent runs, the hidden paths are marked `skip-worktree` in the worktree's index.
 `git status`, which some CLIs show their agent at the start, then does not name them, and an
 agent that commits everything does not commit them as deleted. hrn clears the marks when it puts
-the files back. If hrn itself is killed in between, the files stay missing and `git status` does
-not say so. `git read-tree HEAD` in that worktree makes it list them as deleted again (it also
-unstages what was staged), and `git checkout -- PATH` brings a file back.
+the files back. If hrn itself is killed in between, the files stay missing and the marks stay, so
+`git status` does not say so; the slot is not reused and `hrn batch rm` refuses the worktree. There,
+`git ls-files -v` shows the marked paths with an `S`; `git update-index --no-skip-worktree PATH`
+clears a mark and `git checkout -- PATH` brings the file back. In a sparse checkout
+`git sparse-checkout reapply` does both.
 Hiding is not a sandbox: the files stay in git's object store, so an agent that may run
 git can still read them with `git show`. Tell the agent not to run git, or use a mode
 that does not allow it.
