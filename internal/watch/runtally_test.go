@@ -6,11 +6,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/cristiangirlea/harness/internal/agent"
+	"github.com/cristiangirlea/harness/internal/batch"
 	"github.com/cristiangirlea/harness/internal/owner"
 	"github.com/cristiangirlea/harness/internal/runlog"
 )
@@ -30,6 +33,30 @@ func saveRunIn(t *testing.T, dir, prompt string, res agent.Result) string {
 		t.Fatal(err)
 	}
 	return w.ID()
+}
+
+// tallyRuns is the card's part of readRuns.
+func (s *server) tallyRuns(v owner.Viewer) []tallied {
+	_, runs, _ := s.readRuns(v)
+	return runs
+}
+
+// saveRunAs is saveRunIn under a chosen id, which sets the run's place in the list.
+func saveRunAs(t *testing.T, id, dir, prompt string) string {
+	t.Helper()
+	made := saveRunIn(t, dir, prompt, agent.Result{CostUSD: 0.01})
+	if err := os.Rename(filepath.Join(runlog.Root(), made), filepath.Join(runlog.Root(), id)); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func listedIDs(rows []row) string {
+	var ids []string
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	return strings.Join(ids, " ")
 }
 
 // checkoutOf is findCheckout's answer as the card keys and names it.
@@ -386,5 +413,175 @@ func TestTheCardCountsOnlyRunsTheViewerMayRead(t *testing.T) {
 	c := cardOver(s.tallyRuns(granted))
 	if c == nil || purposeRowOf(t, c, "all").Runs != "1" || purposeRowOf(t, c, "all").Cost != "$0.0100" || len(c.Repos) != 1 || c.Repos[0].Row.Purpose != "acme/shared" {
 		t.Errorf("a viewer granted one project sees %+v", c)
+	}
+}
+
+func TestTheRunListReadsAFinishedRecordOnce(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	a := saveRunAs(t, "20261010-100000-aaaaaa", t.TempDir(), "fix the login bug")
+	b := saveRunAs(t, "20261010-100001-bbbbbb", t.TempDir(), "review the diff")
+	s := &server{opt: Options{Runs: 50}}
+	r := httptest.NewRequest("GET", "/", nil)
+	first := s.lists(r)
+	if listedIDs(first.Runs) != b+" "+a || s.tally.loads != 2 {
+		t.Fatalf("listed %q after %d reads, want the newest first after 2", listedIDs(first.Runs), s.tally.loads)
+	}
+	// A second read of either record would now lose its row.
+	for _, id := range []string{a, b} {
+		if err := os.WriteFile(filepath.Join(runlog.Root(), id, "result.json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := saveRunAs(t, "20261010-100002-cccccc", t.TempDir(), "add a cache")
+	again := s.lists(r)
+	if listedIDs(again.Runs) != c+" "+b+" "+a || s.tally.loads != 3 {
+		t.Fatalf("listed %q after %d reads, want all three after one more", listedIDs(again.Runs), s.tally.loads)
+	}
+	if !slices.Equal(again.Runs[1:], first.Runs) || again.Runs[2].Prompt != "fix the login bug" {
+		t.Errorf("kept rows = %+v, want %+v", again.Runs[1:], first.Runs)
+	}
+}
+
+func TestAViewerOfFewRunsDoesNotReadEveryRecordOnEachRefresh(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	root := t.TempDir()
+	shared, private := filepath.Join(root, "shared"), filepath.Join(root, "private")
+	withRemote(t, shared, "https://github.com/acme/shared.git")
+	mine := saveRunAs(t, "20261010-100000-aaaaaa", shared, "fix the login bug")
+	for i := range 20 {
+		saveRunAs(t, fmt.Sprintf("20261010-1001%02d-bbbbbb", i), private, "review the diff")
+	}
+	s := &server{opt: Options{Runs: 5}}
+	visitor := owner.Email("visitor@example.com")
+	granted := owner.Viewer{ID: visitor, Grants: []owner.Grant{{Viewer: visitor, Owner: owner.Local(), Project: shared}}}
+	for range 3 {
+		rows, runs, err := s.readRuns(granted)
+		if err != nil || listedIDs(rows) != mine || len(runs) != 1 {
+			t.Fatalf("the viewer sees %q, %d on the card, error %v; want only the granted run", listedIDs(rows), len(runs), err)
+		}
+	}
+	if s.tally.loads != 21 {
+		t.Errorf("%d records read over three refreshes, want each of the 21 once", s.tally.loads)
+	}
+	// Another viewer's rows come from the same records, read once more where a row is new.
+	for range 2 {
+		if rows, _, _ := s.readRuns(owner.LocalViewer()); len(rows) != 5 {
+			t.Fatalf("the owner sees %d rows, want the limit of 5", len(rows))
+		}
+	}
+	if s.tally.loads != 26 {
+		t.Errorf("%d records read, want 26: five new rows, each read once", s.tally.loads)
+	}
+	if rows, _, _ := s.readRuns(owner.Viewer{ID: visitor}); len(rows) != 0 {
+		t.Errorf("a viewer who may read no run sees %q", listedIDs(rows))
+	}
+}
+
+func TestAnOlderRunMovesUpWhenAListedOneIsPruned(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	old := saveRunAs(t, "20261010-100000-aaaaaa", t.TempDir(), "fix the login bug")
+	gone := saveRunAs(t, "20261010-100001-bbbbbb", t.TempDir(), "review the diff")
+	s := &server{opt: Options{Runs: 1}}
+	if rows, _, _ := s.readRuns(owner.LocalViewer()); listedIDs(rows) != gone {
+		t.Fatalf("listed %q, want %q", listedIDs(rows), gone)
+	}
+	if err := os.RemoveAll(filepath.Join(runlog.Root(), gone)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if rows, _, _ := s.readRuns(owner.LocalViewer()); listedIDs(rows) != old || rows[0].Prompt != "fix the login bug" {
+			t.Fatalf("listed %+v, want %q", rows, old)
+		}
+	}
+	if s.tally.loads != 3 {
+		t.Errorf("%d records read, want 3: each run once, and the older one once more for its row", s.tally.loads)
+	}
+}
+
+func TestARunWhoseRowCannotBeReadStaysOnTheCard(t *testing.T) {
+	for name, breakIt := range map[string]func(result string) error{
+		"damaged record":      func(result string) error { return os.WriteFile(result, []byte("{"), 0o600) },
+		"half removed by gc":  os.Remove,
+		"record read as none": func(result string) error { return os.WriteFile(result, nil, 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HRN_HOME", t.TempDir())
+			id := saveRunAs(t, "20261010-100000-aaaaaa", t.TempDir(), "fix the login bug")
+			s := &server{opt: Options{Runs: 50}}
+			// Counted for a viewer who may not list it.
+			if rows, _, _ := s.readRuns(owner.Viewer{ID: owner.Email("visitor@example.com")}); len(rows) != 0 {
+				t.Fatalf("a viewer who may read no run sees %q", listedIDs(rows))
+			}
+			result := filepath.Join(runlog.Root(), id, "result.json")
+			good, err := os.ReadFile(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := breakIt(result); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				rows, runs, err := s.readRuns(owner.LocalViewer())
+				if err != nil || len(rows) != 0 || purposeRowOf(t, cardOver(runs), "all").Cost != "$0.0100" {
+					t.Fatalf("rows %+v, %d runs on the card, error %v; want only the row gone", rows, len(runs), err)
+				}
+			}
+			if err := os.WriteFile(result, good, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rows, _, _ := s.readRuns(owner.LocalViewer()); listedIDs(rows) != id || rows[0].Status != "ok" {
+				t.Errorf("rows = %+v, want the run back once its record reads again", rows)
+			}
+		})
+	}
+}
+
+func TestAListedRunThatFinishesShowsItsResult(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	w, err := runlog.Create("claude", agent.Task{Prompt: "add a cache"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{opt: Options{Runs: 50}}
+	if rows, _, _ := s.readRuns(owner.LocalViewer()); len(rows) != 1 || rows[0].Status != "running" {
+		t.Fatalf("rows = %+v, want one running", rows)
+	}
+	if err := w.Close(agent.Result{Backend: "claude", Status: agent.StatusOK, CostUSD: 0.02}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, _ := s.readRuns(owner.LocalViewer()); len(rows) != 1 || rows[0].Status != "ok" || rows[0].Cost != "$0.0200" || rows[0].Since != "" {
+		t.Errorf("rows = %+v, want the finished run", rows)
+	}
+}
+
+func TestAKeptRowDoesNotKeepTheWholePrompt(t *testing.T) {
+	prompt := "/review\n" + strings.Repeat("x", 1<<12)
+	s := &server{}
+	line := s.listedRow(runlog.Record{ID: "20261010-100000-aaaaaa", Done: true, Task: agent.Task{Prompt: prompt}}).Prompt
+	if line != "/review" {
+		t.Fatalf("prompt line = %q", line)
+	}
+	at, start := uintptr(unsafe.Pointer(unsafe.StringData(line))), uintptr(unsafe.Pointer(unsafe.StringData(prompt)))
+	if at >= start && at < start+uintptr(len(prompt)) {
+		t.Error("the kept line is a part of the prompt's memory")
+	}
+}
+
+func TestAKeptRowDoesNotKeepItsBatch(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	id := saveRunAs(t, "20261010-100000-aaaaaa", t.TempDir(), "fix the login bug")
+	const batchID = "20261010-100000-cccccc"
+	saveBatch(t, batch.Result{ID: batchID, Started: time.Now(), Tasks: []batch.TaskResult{
+		{ID: "t1", Status: batch.StatusPass, Attempts: []batch.Attempt{{Backend: "claude", RunID: id}}}}})
+	s := &server{opt: Options{Runs: 50}}
+	r := httptest.NewRequest("GET", "/", nil)
+	if l := s.lists(r); len(l.Runs) != 1 || l.Runs[0].Batch != batchID {
+		t.Fatalf("rows = %+v, want the run in its batch", l.Runs)
+	}
+	if err := os.Remove(filepath.Join(runlog.Home(), "batches", batchID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if l := s.lists(r); len(l.Runs) != 1 || l.Runs[0].Batch != "" {
+		t.Errorf("rows = %+v, want no batch once it is gone", l.Runs)
 	}
 }

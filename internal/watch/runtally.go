@@ -4,15 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cristiangirlea/harness/internal/owner"
 	"github.com/cristiangirlea/harness/internal/purpose"
 	"github.com/cristiangirlea/harness/internal/runlog"
 )
 
-// runTally keeps each finished run's share of the all-time card, so a refresh reads only new and unfinished runs.
+// runTally keeps what the index shows of each finished run, so a refresh reads only new and unfinished runs.
 type runTally struct {
 	mu    sync.Mutex
 	m     map[string]tallied
@@ -25,6 +27,7 @@ type tallied struct {
 	purpose       string
 	repoKey, repo string // the remote, or a remote-less checkout's path, which tells same-named ones apart; and its name
 	sum           purposeSum
+	row           *row // the run's line in the index, once it was listed
 }
 
 func tallyOf(rec runlog.Record, repoKey, repo string) tallied {
@@ -33,56 +36,77 @@ func tallyOf(rec runlog.Record, repoKey, repo string) tallied {
 	return t
 }
 
-// tallyRuns returns every recorded run v may read; a run directory removed since the last call drops out.
-func (s *server) tallyRuns(v owner.Viewer) []tallied {
-	entries, err := os.ReadDir(runlog.Root())
+// readRuns returns the newest runs v may read as rows, up to the index's limit, and every such run's share of the card.
+// A finished record is read once, and once more if its run is first listed later; a removed run drops out.
+func (s *server) readRuns(v owner.Viewer) (rows []row, runs []tallied, err error) {
+	ids, err := runlog.IDsSince(time.Time{})
 	if err != nil {
-		return nil // the run list reports the same failure
+		return nil, nil, err
 	}
 	c := &s.tally
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// Resolved per refresh only, so a reused worktree path is looked at again.
 	checkouts := map[string][2]string{}
-	kept := make(map[string]tallied, len(entries))
-	var runs []tallied
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		t, ok := c.m[e.Name()]
-		if !ok {
-			rec, err := runlog.Load(e.Name())
-			c.loads++
-			if err != nil {
+	kept := make(map[string]tallied, len(c.m))
+	for id := range ids {
+		t, known := c.m[id]
+		done := known
+		var rec runlog.Record
+		if !known {
+			if rec, err = c.load(id); err != nil {
 				continue
 			}
+			done = rec.Done
 			var co [2]string
 			if co[0], co[1] = recordedRepo(rec); co[0] == "" {
-				var known bool
-				if co, known = checkouts[rec.Task.Dir]; !known {
+				var seen bool
+				if co, seen = checkouts[rec.Task.Dir]; !seen {
 					co[0], co[1] = repoOfDir(rec.Task.Dir)
 					checkouts[rec.Task.Dir] = co
 				}
 			}
 			t = tallyOf(rec, co[0], co[1])
-			if !rec.Done {
-				runs = appendReadable(runs, v, t)
-				continue
+		}
+		readable := v.CanReadRecord(t.owner, t.dir)
+		if readable && len(rows) < s.opt.Runs {
+			if !known {
+				t.row = s.listedRow(rec)
+			} else if t.row == nil {
+				// A record that cannot be read now, or that a prune has half removed, costs only its row.
+				if rec, err = c.load(id); err == nil && rec.Done {
+					t.row = s.listedRow(rec)
+				}
+			}
+			if t.row != nil {
+				rows = append(rows, *t.row)
 			}
 		}
-		kept[e.Name()] = t
-		runs = appendReadable(runs, v, t)
+		if done {
+			kept[id] = t
+		}
+		if readable {
+			runs = append(runs, t)
+		}
 	}
 	c.m = kept
-	return runs
+	// Oldest first, so a repository keeps the name its first run recorded.
+	slices.Reverse(runs)
+	return rows, runs, nil
 }
 
-func appendReadable(runs []tallied, v owner.Viewer, t tallied) []tallied {
-	if v.CanReadRecord(t.owner, t.dir) {
-		return append(runs, t)
-	}
-	return runs
+func (c *runTally) load(id string) (runlog.Record, error) {
+	c.loads++
+	return runlog.Load(id)
+}
+
+// listedRow is the same for every viewer: purpose comes before shortening, and hover titles never hold a full path.
+func (s *server) listedRow(rec runlog.Record) *row {
+	rec = s.cleanRecord(rec)
+	r := runRow(rec)
+	line, _ := firstLine(viewer{home: s.home, system: s.system}.shortener(rec.Task.Dir).shorten(rec.Task.Prompt))
+	r.Prompt = strings.Clone(line) // a part of the prompt would keep all of it in memory
+	return &r
 }
 
 // repoOfRun is the repository a run recorded, or for an older record the remote of the checkout its folder is in.

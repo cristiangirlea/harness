@@ -120,9 +120,10 @@ recorded"; folder names are never shown. The ten repositories with the most runs
 each; the rest share one, "N other repositories" (an eleventh shows by its own name, rather
 than as a row of one).
 
-A finished run never changes, so the card reads it once and keeps only its share of the
-sums; each refresh reads just the runs that are new or unfinished, and looks up their
-repository again. The first page after `hrn watch` starts reads every record, about a
+A finished run never changes, so the index reads it once and keeps only its share of the
+sums and, for a run that was listed, its row; each refresh reads just the runs that are new or
+unfinished, and looks up their repository again. Which runs a viewer may see is decided again
+on every refresh. The first page after `hrn watch` starts reads every record, about a
 second for a few thousand runs.
 
 That cost is honest about what it does not know. codex and gemini report no cost; such a
