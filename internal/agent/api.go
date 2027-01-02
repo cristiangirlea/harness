@@ -678,7 +678,7 @@ func (b *APIBackend) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 	var emitMu sync.Mutex
 	result := func(i int, name, out string, isError bool) {
 		emitMu.Lock()
-		emit(Event{Time: time.Now(), Kind: EventToolResult, Tool: name, Text: out, IsError: isError})
+		emit(Event{Time: time.Now(), Kind: EventToolResult, Tool: name, CallID: str(calls[i]["id"]), Text: out, IsError: isError})
 		emitMu.Unlock()
 		r := block{"type": "tool_result", "tool_use_id": str(calls[i]["id"]), "content": out}
 		if isError {
@@ -703,7 +703,7 @@ func (b *APIBackend) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 		if ok && t.Summary != nil {
 			summary = t.Summary(input)
 		}
-		emit(Event{Time: time.Now(), Kind: EventToolCall, Tool: name, Input: input, Text: summary})
+		emit(Event{Time: time.Now(), Kind: EventToolCall, Tool: name, CallID: id, Input: input, Text: summary})
 		refusal := refusalOf(t, ws, input)
 		switch {
 		case !ok:

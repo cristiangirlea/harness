@@ -319,13 +319,13 @@ func parseClaudeLine(line []byte, emit func(Event), res *Result, m *claudeMessag
 				if m != nil {
 					m.tools[c.ID] = c.Name
 				}
-				emit(Event{Time: now, Kind: EventToolCall, Tool: c.Name, Input: c.Input, Text: tools.InputSummary(c.Input)})
+				emit(Event{Time: now, Kind: EventToolCall, Tool: c.Name, CallID: c.ID, Input: c.Input, Text: tools.InputSummary(c.Input)})
 			case "tool_result":
 				name := ""
 				if m != nil {
 					name = m.tools[c.ToolUseID]
 				}
-				emit(Event{Time: now, Kind: EventToolResult, Tool: name, Text: contentText(c.Content), IsError: c.IsError})
+				emit(Event{Time: now, Kind: EventToolResult, Tool: name, CallID: c.ToolUseID, Text: contentText(c.Content), IsError: c.IsError})
 			}
 		}
 	case "rate_limit_event":

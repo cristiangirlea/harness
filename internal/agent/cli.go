@@ -179,6 +179,7 @@ func (c *CLIBackend) Run(ctx context.Context, task Task, emit func(Event)) Resul
 		emit = func(e Event) {
 			e.Text = redact.Replace(e.Text)
 			e.Tool = redact.Replace(e.Tool)
+			e.CallID = redact.Replace(e.CallID)
 			if e.Input != nil {
 				e.Input = []byte(redact.Replace(string(e.Input)))
 			}

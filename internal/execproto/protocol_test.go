@@ -218,6 +218,41 @@ func TestHelloPrecedesInputAndReportsConservativeCapabilities(t *testing.T) {
 	h.exit(t, 2)
 }
 
+func TestToolEventsKeepTheirCallIDInTheStreamAndTheRecord(t *testing.T) {
+	events := []agent.Event{
+		{Kind: agent.EventToolCall, Tool: "shell", CallID: "item_1"},
+		{Kind: agent.EventToolResult, Tool: "shell", CallID: "item_1"},
+		{Kind: agent.EventToolCall, Tool: "shell"},
+	}
+	name := registerFake(t, func(_ context.Context, _ agent.Task, emit func(agent.Event)) agent.Result {
+		for _, e := range events {
+			emit(e)
+		}
+		return agent.Result{Backend: "fake-exec", Status: agent.StatusOK}
+	})
+	h := openHarness(t, nil)
+	h.next(t, "hello")
+	h.send(t, start(t.TempDir(), name))
+	id := h.next(t, "accepted")["run_id"].(string)
+	for i, e := range events {
+		got, sent := h.next(t, "event")["event"].(map[string]any)["call_id"]
+		if sent != (e.CallID != "") || sent && got != e.CallID {
+			t.Errorf("event %d: call_id = %v, want %q and no field for an empty one", i, got, e.CallID)
+		}
+	}
+	h.next(t, "result")
+	h.exit(t, 0)
+	saved, err := runlog.Events(id)
+	if err != nil || len(saved) != len(events) {
+		t.Fatalf("saved %d events, error %v", len(saved), err)
+	}
+	for i, e := range saved {
+		if e.CallID != events[i].CallID {
+			t.Errorf("saved event %d: call ID = %q, want %q", i, e.CallID, events[i].CallID)
+		}
+	}
+}
+
 func TestAcceptedRunStreamsCompleteEventsAndRecordsTheAttempt(t *testing.T) {
 	name := registerFake(t, func(ctx context.Context, task agent.Task, emit func(agent.Event)) agent.Result {
 		emit(agent.Event{Kind: agent.EventText, Text: "fragment", Partial: true})

@@ -158,7 +158,7 @@ func (d *durableAPI) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 				return nil, err
 			}
 		}
-		emit(Event{Time: time.Now(), Kind: EventToolCall, Tool: name, Input: input, Text: summary})
+		emit(Event{Time: time.Now(), Kind: EventToolCall, Tool: name, CallID: id, Input: input, Text: summary})
 		if runErr == nil {
 			out, runErr = tool.Run(ctx, ws, input)
 		}
@@ -178,7 +178,7 @@ func (d *durableAPI) runTools(ctx context.Context, ws *tools.Workspace, task Tas
 		if err := d.persist(ctx, "tool_outcome", req, *res); err != nil {
 			return nil, err
 		}
-		emit(Event{Time: time.Now(), Kind: EventToolResult, Tool: name, Text: out, IsError: runErr != nil})
+		emit(Event{Time: time.Now(), Kind: EventToolResult, Tool: name, CallID: id, Text: out, IsError: runErr != nil})
 	}
 	return d.checkpoint.ToolResults, nil
 }
