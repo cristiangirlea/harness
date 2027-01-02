@@ -609,6 +609,55 @@ func TestRetrievalSamplesCompareRuns(t *testing.T) {
 	}
 }
 
+func TestRetrievalCompareCountsARunWhoseAnswerStayedInvalid(t *testing.T) {
+	for status, refusal := range map[agent.Status]string{agent.StatusInvalidOutput: "", agent.StatusLimited: "usage limit", "paused": `status: "paused"`} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Setenv("HRN_HOME", t.TempDir())
+			m, _, err := eval.RetrievalFixture()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Spec.Matrix[1].RetrievalVersion = "version"
+			r := retrievalSamplesEval(t, m, "test", m.Spec.Repeats, false)
+			cell := &r.Results[0]
+			cell.Status, cell.Attempts[0].Result.Status = batch.StatusFail, status
+			id := cell.Attempts[0].RunID
+			rec, err := runlog.Load(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.Result.Status = status
+			writeRetrievalFixtureJSON(t, filepath.Join(runlog.Root(), id, "result.json"), rec)
+			cells, err := samplesCommand(t, m, []eval.Record{r}, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			manifest, samples := filepath.Join(dir, "manifest.json"), filepath.Join(dir, "samples.json")
+			writeRetrievalFixtureJSON(t, manifest, m)
+			writeRetrievalFixtureJSON(t, samples, cells)
+			var out bytes.Buffer
+			err = runRetrieval([]string{"compare", "--manifest", manifest, "--samples", samples, "--runs", "--json"}, &out)
+			if refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), id) {
+					t.Fatalf("error = %v; want the run and %s", err, refusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got eval.RetrievalComparison
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ComparablePairs != 30 || got.PassingPairs != 29 {
+				t.Errorf("%d comparable and %d passing pairs; want 30 and 29", got.ComparablePairs, got.PassingPairs)
+			}
+		})
+	}
+}
+
 // Real records differ: runlog adds close-time git fields to the run's result, and batch
 // appends gate evidence to the attempt's copy after the run is closed.
 func TestRetrievalCompareRunsRecordedShapes(t *testing.T) {

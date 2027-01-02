@@ -495,9 +495,12 @@ func resolveRetrievalRunsWithModels(m eval.RetrievalManifest, cells []eval.Retri
 				return fmt.Errorf("unfinished or mismatched run %s", id)
 			}
 			switch r.Result.Status {
-			case agent.StatusOK, agent.StatusError, agent.StatusRefused, agent.StatusMaxTurns, agent.StatusTimeout, agent.StatusBudget, agent.StatusCanceled:
+			case agent.StatusOK, agent.StatusError, agent.StatusRefused, agent.StatusMaxTurns, agent.StatusTimeout, agent.StatusBudget, agent.StatusCanceled, agent.StatusInvalidOutput:
+			case agent.StatusLimited:
+				// The plan stopped it, so a failed task would blame the variant.
+				return fmt.Errorf("run %s stopped at a usage limit, which does not measure its variant: run the eval again once the limit lifts", id)
 			default:
-				return fmt.Errorf("run lacks a terminal result status")
+				return fmt.Errorf("run %s lacks a terminal result status: %q", id, r.Result.Status)
 			}
 			model := r.Task.Model
 			if model == "" {
