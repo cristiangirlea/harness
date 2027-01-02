@@ -633,6 +633,7 @@ func showTool() mcp.Tool {
 				for i := range events {
 					events[i].Text = printableFlow(events[i].Text)
 					events[i].Tool = printableFlow(events[i].Tool)
+					events[i].CallID = printableFlow(events[i].CallID)
 					events[i].Input = printableInput(events[i].Input)
 					e := events[i]
 					switch e.Kind {

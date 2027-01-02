@@ -174,12 +174,20 @@ It creates no additional record, and the accepted run continues to its final `re
 
 ```json
 {"v":1,"seq":7,"type":"event","time":"...","attempt_id":"att-01J...","run_id":"...",
- "event":{"t":"...","kind":"tool_call","tool":"shell","text":"go test ./...","truncated":false}}
+ "event":{"t":"...","kind":"tool_call","tool":"shell","call_id":"item_3","text":"go test ./...","truncated":false}}
 ```
 
 `kind` is one of `text`, `thinking`, `tool_call`, `tool_result`, `info`, `error`, `session`,
 `usage` and `compaction` (see [Run records](run-records.md#usage-per-turn)), and `quota` (see
 [Run records](run-records.md#quota)); a supervisor should ignore a kind it does not know.
+
+A `tool_call` and its `tool_result` carry the same `call_id`, the backend's own ID of the call:
+the tool use ID on claude and api, the item ID on codex, and the call ID for codex calls that hrn
+reads from the session's rollout after the run. Results can come back in another order than their
+calls. An ID can appear again later in a run, for instance when an output repair starts the
+backend a second time, so a result belongs to the latest call with its ID. The field is left out
+when the backend gave no ID, on the other backends and in records from before it existed.
+
 A `session` event carries the backend's native session id in `text`, as soon as the CLI reports
 it, so a supervisor knows which session to resume even if the run is interrupted. Streaming
 fragments are not sent; each event is complete.

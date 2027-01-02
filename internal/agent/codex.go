@@ -145,9 +145,9 @@ func readCodexRollout(path, session string, since time.Time) (r codexRolloutRead
 	}
 	defer f.Close()
 	type call struct {
-		name, input, output string
-		start, end          time.Time
-		done, ranTool       bool
+		id, name, input, output string
+		start, end              time.Time
+		done, ranTool           bool
 	}
 	var calls []*call
 	byID := map[string]*call{}
@@ -215,7 +215,7 @@ func readCodexRollout(path, session string, since time.Time) (r codexRolloutRead
 			switch p.Type {
 			case "custom_tool_call", "function_call":
 				if byID[p.CallID] == nil {
-					c := &call{name: p.Name, input: cmp.Or(p.Input, p.Arguments), start: at}
+					c := &call{id: p.CallID, name: p.Name, input: cmp.Or(p.Input, p.Arguments), start: at}
 					calls = append(calls, c)
 					byID[p.CallID] = c
 				}
@@ -252,9 +252,9 @@ func readCodexRollout(path, session string, since time.Time) (r codexRolloutRead
 		if c.ranTool {
 			continue
 		}
-		r.calls = append(r.calls, Event{Time: c.start, Kind: EventToolCall, Tool: c.name, Text: c.input})
+		r.calls = append(r.calls, Event{Time: c.start, Kind: EventToolCall, Tool: c.name, CallID: c.id, Text: c.input})
 		if c.done {
-			r.calls = append(r.calls, Event{Time: c.end, Kind: EventToolResult, Tool: c.name, Text: c.output,
+			r.calls = append(r.calls, Event{Time: c.end, Kind: EventToolResult, Tool: c.name, CallID: c.id, Text: c.output,
 				IsError: strings.HasPrefix(c.output, "Script failed")})
 		}
 	}
@@ -318,6 +318,7 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		Type     string `json:"type"`
 		ThreadID string `json:"thread_id"`
 		Item     struct {
+			ID               json.RawMessage `json:"id"`
 			Type             string          `json:"type"`
 			Text             string          `json:"text"`
 			Command          string          `json:"command"`
@@ -340,22 +341,24 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		return false
 	}
 	now := time.Now()
+	var itemID string
+	_ = json.Unmarshal(l.Item.ID, &itemID)
 	switch l.Type {
 	case "thread.started":
 		res.Session = l.ThreadID
 	case "item.started":
 		switch l.Item.Type {
 		case "command_execution":
-			emit(Event{Time: now, Kind: EventToolCall, Tool: "shell", Text: l.Item.Command})
+			emit(Event{Time: now, Kind: EventToolCall, CallID: itemID, Tool: "shell", Text: l.Item.Command})
 		case "file_change":
 			var changes []string
 			for _, c := range readCodexToolItem(line).Changes {
 				changes = append(changes, c.Kind+" "+c.Path)
 			}
-			emit(Event{Time: now, Kind: EventToolCall, Tool: "apply_patch", Text: strings.Join(changes, "\n")})
+			emit(Event{Time: now, Kind: EventToolCall, CallID: itemID, Tool: "apply_patch", Text: strings.Join(changes, "\n")})
 		case "mcp_tool_call":
 			item := readCodexToolItem(line).codexMCPItem
-			emit(Event{Time: now, Kind: EventToolCall, Tool: codexMCPToolName(item, gated), Text: codexGateCallText(item)})
+			emit(Event{Time: now, Kind: EventToolCall, CallID: itemID, Tool: codexMCPToolName(item, gated), Text: codexGateCallText(item)})
 		}
 	case "item.completed":
 		switch l.Item.Type {
@@ -365,10 +368,10 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 				// codex completes a patch its turn cut off with the item as the patch started.
 				text = "codex ended the turn before the change finished"
 			}
-			emit(Event{Time: now, Kind: EventToolResult, Tool: "apply_patch", Text: text, IsError: status != "completed"})
+			emit(Event{Time: now, Kind: EventToolResult, CallID: itemID, Tool: "apply_patch", Text: text, IsError: status != "completed"})
 		case "mcp_tool_call":
 			item := readCodexToolItem(line).codexMCPItem
-			emit(Event{Time: now, Kind: EventToolResult, Tool: codexMCPToolName(item, gated), Text: codexGateResultText(item),
+			emit(Event{Time: now, Kind: EventToolResult, CallID: itemID, Tool: codexMCPToolName(item, gated), Text: codexGateResultText(item),
 				IsError: item.Error != nil || item.Status != "completed"})
 		case "agent_message":
 			emit(Event{Time: now, Kind: EventText, Text: l.Item.Text})
@@ -378,7 +381,7 @@ func parseCodexLine(line []byte, emit func(Event), res *Result, gated bool) bool
 		case "command_execution":
 			var status string
 			_ = json.Unmarshal(l.Item.Status, &status)
-			emit(Event{Time: now, Kind: EventToolResult, Tool: "shell", Text: l.Item.AggregatedOutput,
+			emit(Event{Time: now, Kind: EventToolResult, CallID: itemID, Tool: "shell", Text: l.Item.AggregatedOutput,
 				IsError: status != "completed" || l.Item.ExitCode == nil || *l.Item.ExitCode != 0})
 		}
 	case "turn.completed":
