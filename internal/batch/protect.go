@@ -125,7 +125,6 @@ func changedMatching(ctx context.Context, dir, base, filter, submodules string, 
 	if err != nil {
 		return nil, err
 	}
-	defer g.close()
 	out, err := g.stdout(ctx, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
 		"--ignore-submodules="+submodules, "--diff-filter="+filter, "--end-of-options", base, "--")
 	if err != nil {

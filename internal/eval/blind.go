@@ -29,11 +29,10 @@ func blindCheckout(ctx context.Context, repo, base, commit string) (_ string, er
 			}
 		}
 	}()
-	hooks, err := os.MkdirTemp("", "hrn-no-hooks-")
+	hooks, err := gitenv.NoHooks()
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(hooks)
 	// Agent files must not activate templates, hooks, fsmonitor or signing.
 	fresh := []string{"-c", "core.hooksPath=" + hooks, "-c", "core.fsmonitor=false",
 		"-c", "commit.gpgSign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}

@@ -47,7 +47,6 @@ func TestAgentGitLooksAtTheConfigAgainBeforeEachCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer g.close()
 	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt filter=drv\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +83,6 @@ func TestAgentGitReadsOnlyTheConfigScansOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer g.close()
 	for _, kv := range g.env(ctx) {
 		if strings.HasPrefix(kv, "GIT_CONFIG_KEY_") && strings.Contains(kv, "filter.evil") {
 			t.Fatalf("a setup trace line became an override: %q", kv)
@@ -413,7 +411,7 @@ func TestOnlyAPromisorInTheRepositoryConfigBlocksTransports(t *testing.T) {
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	blocked := func(dir string) bool {
-		return slices.Contains(agentConfigOverrides(context.Background(), dir, nil, t.TempDir()), [2]string{"protocol.allow", "never"})
+		return slices.Contains(agentConfigOverrides(context.Background(), dir, nil, t.TempDir(), true), [2]string{"protocol.allow", "never"})
 	}
 	for _, kv := range [][2]string{{"extensions.partialClone", "evil"}, {"remote.Evil.promisor", "true"}, {"remote.Evil.partialCloneFilter", "blob:none"}} {
 		dir := initRepo(t)
@@ -481,5 +479,100 @@ func TestCheckoutTreeReadsARecordedCommitOnlyAsARevision(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("git read-tree read the commit as an option and wrote %s (%v)", path, err)
 		}
+	}
+}
+
+// Git runs hooks its config names whatever core.hooksPath says; releases up to 2.49 ignore them.
+func TestGuardedGitRunsNoHookNamedInTheRepositoryConfig(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("HRN_TEST_HOOK_MARKER", marker)
+	script := markerScript(t)
+	setHook := func(dir, event string) {
+		git(t, dir, "config", "hook.an agent's. hook.command", script)
+		git(t, dir, "config", "hook.an agent's. hook.event", event)
+	}
+	probe := initRepo(t)
+	setHook(probe, "post-commit")
+	git(t, probe, "commit", "-q", "--allow-empty", "-m", "probe")
+	if _, err := os.Stat(marker); err != nil {
+		t.Skip("this git runs no hooks from its config")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		event string
+		open  func(context.Context, string) (*agentGit, error)
+		args  []string
+	}{
+		{"post-commit", newAgentGit, []string{"commit", "-q", "--allow-empty", "-m", "x"}},
+		{"reference-transaction", newAgentGit, []string{"branch", "-f", "other"}},
+		{"post-commit", newRepoGit, []string{"commit", "-q", "--allow-empty", "-m", "x"}},
+		{"reference-transaction", newRepoGit, []string{"branch", "-f", "other"}},
+	} {
+		dir := initRepo(t)
+		setHook(dir, tc.event)
+		g, err := tc.open(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.out(ctx, tc.args...); err != nil {
+			t.Fatal(err)
+		}
+		assertNotRan(t, marker, tc.event+" from the repository config", func() {
+			_ = os.Remove(marker)
+			git(t, dir, "commit", "-q", "--allow-empty", "-m", "control")
+		})
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestHooksNamedInConfigAreTurnedOffByWhoWroteThem(t *testing.T) {
+	dir := initRepo(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	git(t, dir, "config", "--global", "hook.mine.command", "true")
+	git(t, dir, "config", "--global", "hook.both.command", "true")
+	git(t, dir, "config", "hook.both.command", "false")
+	git(t, dir, "config", "hook.two words.event", "pre-commit")
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		open func(context.Context, string) (*agentGit, error)
+		want []string
+	}{
+		{"agent's worktree", newAgentGit, []string{"both", "mine", "two words"}},
+		{"operator's repository", newRepoGit, []string{"both", "two words"}},
+	} {
+		g, err := tc.open(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var off []string
+		for _, kv := range g.env(ctx) {
+			if _, key, _ := strings.Cut(kv, "="); strings.HasPrefix(key, "hook.") {
+				off = append(off, strings.TrimSuffix(strings.TrimPrefix(key, "hook."), ".enabled"))
+			}
+		}
+		slices.Sort(off)
+		if !slices.Equal(off, tc.want) {
+			t.Errorf("%s: hooks turned off = %q, want %q", tc.name, off, tc.want)
+		}
+	}
+}
+
+// A program the agent left running must find no folder to put a hook in.
+func TestNoHookCanBePutWhereGuardedGitLooks(t *testing.T) {
+	g, err := newAgentGit(context.Background(), initRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(g.hooks, "post-commit"), []byte("#!/bin/sh\n"), 0o755); err == nil {
+		t.Errorf("a hook could be written into %s", g.hooks)
+	}
+	if err := os.MkdirAll(g.hooks, 0o755); err == nil {
+		t.Errorf("%s is or can become a folder", g.hooks)
 	}
 }

@@ -178,7 +178,6 @@ func putPlan(ctx context.Context, dir string, plan []byte) error {
 	if err != nil {
 		return err
 	}
-	defer g.close()
 	if _, err := g.out(ctx, "check-ignore", "-q", "--", ".hrn/plan.md"); err != nil {
 		return fmt.Errorf(".hrn/plan.md must be ignored by Git: %w", err)
 	}

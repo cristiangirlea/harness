@@ -234,7 +234,6 @@ func addWorktree(ctx context.Context, root string, tr TaskResult, base string) e
 	if err != nil {
 		return err
 	}
-	defer g.close()
 	if _, err := g.out(ctx, "check-ref-format", ref); err != nil {
 		return err
 	}

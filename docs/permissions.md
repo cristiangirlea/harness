@@ -130,7 +130,8 @@ Gates keep hrn's full environment (less the git repository variables below) and 
 tests, so that code can use the operator's credentials. hrn's own batch `git status`,
 `git add` and `git commit`, and in the operator's repository `hrn batch merge` and the
 `git worktree add` of a fresh task worktree, neutralise repository config keys that run programs
-(`-c core.hooksPath=<empty temporary directory>`, `-c maintenance.auto=false`,
+(`-c core.hooksPath=<hrn's own program file>`, below which no hook can be put, `-c hook.<name>.enabled=false`
+for every hook that config names, which newer git versions run whatever `core.hooksPath` says, `-c maintenance.auto=false`,
 `-c gc.auto=0`; `GIT_NO_LAZY_FETCH=1` always, and `-c protocol.allow=never` when the
 repository config names a promisor remote (`extensions.partialClone`, `remote.<name>.promisor`,
 `remote.<name>.partialCloneFilter`),
@@ -151,7 +152,9 @@ In the operator's repository the hooks path is the `core.hooksPath` from the ope
 or system config when one is set, and otherwise the repository's own hooks directory
 (`<common-dir>/hooks`), rather than an empty one: the operator's hooks still run there and a
 `core.hooksPath` in the shared config does not, which also means a hooks path set in the
-repository config by the operator (as husky does) is not followed. The limit this leaves: an
+repository config by the operator (as husky does) is not followed. Hooks named in the operator's
+global or system config run there as well, unless the repository config also defines that name; in an
+agent's worktree they stay off. The limit this leaves: an
 agent that can write files outside its worktree can place a `post-merge` or `post-checkout`
 hook in `<common-dir>/hooks` (or change the operator's global config), and hrn's merge and
 worktree add run it; an agent limited to `git config` cannot. hrn reads the repository config again right before each of those commands, which leaves
@@ -166,7 +169,8 @@ config names a promisor remote, a hook that fetches or pushes fails there. In a 
 hrn does not fetch missing objects either; if a merge reports a missing object, run
 `git fetch` (or `git backfill`) first. Slots, the default
 (`"worktrees": "slots"`), are still made and switched with plain git (`internal/ws`), so the
-shared config's hooks and filters can run there.
+shared config's hooks and filters can run there. Only `core.fsmonitor` is turned off for slots,
+and for the worktrees `hrn gc` looks at.
 `hrn batch diff` runs `git diff --no-ext-diff --no-textconv --ignore-submodules=all`, so
 `diff.external`, a diff driver's command or textconv, and a submodule's config cannot make
 it run a command either. Neither command guard refuses `git config` for those keys,

@@ -2889,7 +2889,6 @@ func TestGitStdoutInKeepsWarningsOutOfTheValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer g.close()
 	// git warns on stderr that dup names both a branch and a tag.
 	got, err := g.stdoutIn(context.Background(), "", "rev-parse", "dup")
 	if err != nil || strings.TrimSpace(got) != head {

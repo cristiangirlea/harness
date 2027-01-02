@@ -89,7 +89,6 @@ func cooperate(ctx context.Context, path string, opt VerifyOptions, notify func(
 	if err != nil {
 		return empty, err
 	}
-	defer git.close()
 	p := pairRun{group: g, repo: pairRepo{git: git}, notify: notify}
 	if err = p.repo.prepare(ctx, g, opt); err != nil {
 		return empty, err
