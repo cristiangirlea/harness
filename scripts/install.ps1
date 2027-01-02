@@ -3,7 +3,7 @@
 # effects: read, exec, network
 # parameters: HRN_INSTALL_DIR:path=%LOCALAPPDATA%/hrn; HRN_INSTALL_VERSION:tag=latest; HRN_INSTALL_API:test-url=github; HRN_INSTALL_ARCH:test-arch=processor
 # example: out=$(HRN_INSTALL_API=ftp://example.invalid powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 2>&1) && exit 1; test "${out%$'\r'}" = '{"error":"HRN_INSTALL_API must use https or loopback http"}'
-# hash: 5f8e92d35066d275fbbda0cc32550cfcaa569debb84fa5773b2dfeaa7459452e
+# hash: a6065cd84988d3ac6e5f015b5b9c11ddde5d69a024a6bb1ca35f11a48376b2a3
 
 & {
     Set-StrictMode -Version Latest
@@ -166,11 +166,18 @@
         catch { Stop-Install "could not hash $name" }
         if ($want -ine $digest) { Stop-Install "checksum mismatch for $name" }
         if ([IO.Directory]::Exists($dest)) { Stop-Install 'could not replace hrn.exe' }
-        try {
-            if ([IO.File]::Exists($dest)) { [IO.File]::Replace($temp, $dest, [NullString]::Value) }
-            else { [IO.File]::Move($temp, $dest) }
+        # A virus scanner can hold a file for a moment after a write. A failed Replace may have removed $dest.
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            try {
+                if ([IO.File]::Exists($dest)) { [IO.File]::Replace($temp, $dest, [NullString]::Value) }
+                else { [IO.File]::Move($temp, $dest) }
+                break
+            } catch {
+                if ($waited.Elapsed.TotalSeconds -ge 3) { Stop-Install 'could not replace hrn.exe; close hrn and run again' }
+                Start-Sleep -Milliseconds 100
+            }
         }
-        catch { Stop-Install 'could not replace hrn.exe; close hrn and run again' }
 
         $onPath = $false
         foreach ($entry in ($env:PATH -split ';')) {

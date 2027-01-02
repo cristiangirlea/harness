@@ -3,7 +3,7 @@
 // effects: read, exec, network
 // parameters: none
 // example: go test -count=1 ./scripts -run '^TestInstall$/./^invalid_api$'
-// hash: 2e34ebec2b61fd0b726b15f82b1ae85f43d098a7bfe991dc658661dd13451212
+// hash: 020d681785047dadb6d51e149297366bf5c7dfeb3e8cec570b60847dc42add1f
 package main
 
 import (
@@ -229,9 +229,12 @@ func TestInstall(t *testing.T) {
 				{name: "plain http api", failure: apiError},
 				{name: "destination directory", failure: "could not replace " + binary},
 				{name: "in use", failure: "could not replace hrn.exe; close hrn and run again"},
+				{name: "held briefly"},
+				{name: "download held briefly"},
 			} {
 				piped := strings.HasPrefix(tc.name, "pipe ")
-				if (tc.name == "in use" || piped) && !windows {
+				heldBriefly := strings.HasSuffix(tc.name, "held briefly")
+				if (tc.name == "in use" || heldBriefly || piped) && !windows {
 					continue
 				}
 				t.Run(tc.name, func(t *testing.T) {
@@ -246,7 +249,7 @@ func TestInstall(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if tc.name == "in use" {
+					if tc.name == "in use" || tc.name == "held briefly" {
 						if err := os.Mkdir(dir, 0755); err != nil {
 							t.Fatal(err)
 						}
@@ -254,11 +257,13 @@ func TestInstall(t *testing.T) {
 						if err := os.WriteFile(path, []byte("locked binary"), 0755); err != nil {
 							t.Fatal(err)
 						}
-						handle, err := os.Open(path)
-						if err != nil {
-							t.Fatal(err)
+						if tc.name == "in use" {
+							handle, err := os.Open(path)
+							if err != nil {
+								t.Fatal(err)
+							}
+							defer handle.Close()
 						}
-						defer handle.Close()
 					}
 					redirectURL := ""
 					if tc.name == "redirect other port" {
@@ -349,6 +354,24 @@ func TestInstall(t *testing.T) {
 						case "/redirected":
 							_, _ = w.Write(data)
 						case "/sums":
+							if heldBriefly {
+								// The installer asks for this last, so the file is still open when it replaces hrn.exe.
+								name := binary
+								if tc.name != "held briefly" {
+									name = ".hrn-install.*"
+								}
+								found, _ := filepath.Glob(filepath.Join(dir, name))
+								if len(found) != 1 {
+									t.Errorf("files to hold: %v", found)
+									return
+								}
+								handle, err := os.Open(found[0])
+								if err != nil {
+									t.Error(err)
+									return
+								}
+								time.AfterFunc(time.Second, func() { handle.Close() })
+							}
 							digest := fmt.Sprintf("%x", sha256.Sum256(data))
 							switch tc.name {
 							case "bad digest":
@@ -431,6 +454,8 @@ exit $code`), 0o600); err != nil {
 							"HRN_INSTALL_DIR=" + dir, "HRN_INSTALL_API=" + api, "HRN_INSTALL_VERSION=" + version,
 							"HRN_INSTALL_OS=linux", "HRN_INSTALL_ARCH=amd64", "TMPDIR=" + home}
 						if runtime.GOOS == "windows" {
+							// Without AppData\Local in the profile PowerShell would write this cache into scripts.
+							cmd.Env = append(cmd.Env, "PSModuleAnalysisCachePath=nul")
 							for _, key := range []string{"SystemRoot", "WINDIR", "ComSpec", "PATHEXT"} {
 								cmd.Env = append(cmd.Env, key+"="+os.Getenv(key))
 							}
