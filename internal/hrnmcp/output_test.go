@@ -109,7 +109,7 @@ func TestShowEventsCannotSendTerminalControls(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w.Event(agent.Event{Kind: kind, Tool: "tool\x1b\x07\u009b", Text: bad})
+			w.Event(agent.Event{Kind: kind, Tool: "tool\x1b\x07\u009b", CallID: "id\x1b\x07\u009b", Text: bad})
 			if err := w.Close(agent.Result{Status: agent.StatusError, Error: bad, Final: bad}); err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestShowEventsCannotSendTerminalControls(t *testing.T) {
 			sc := res.StructuredContent.(map[string]any)
 			events := sc["events"].([]any)
 			event := events[0].(map[string]any)
-			if event["text"] != want || event["tool"] != "tool\ufffd\ufffd\ufffd" {
+			if event["text"] != want || event["tool"] != "tool\ufffd\ufffd\ufffd" || event["call_id"] != "id\ufffd\ufffd\ufffd" {
 				t.Errorf("structured event did not replace terminal controls: %#v", event)
 			}
 			result := sc["record"].(map[string]any)["result"].(map[string]any)

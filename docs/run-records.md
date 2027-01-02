@@ -249,6 +249,8 @@ home cannot be resolved, record operations fail; set `HRN_HOME` to a usable dire
   one per line, appended while the run goes (`hrn show -f` and `hrn watch` follow it)
   and, where the backend reports them, each model call's `usage` and each `compaction`
   (see [Usage per turn](#usage-per-turn)) and each plan `quota` report (see [Quota](#quota)).
+  On claude, codex and api a tool call and its result carry the same `call_id`
+  (see [the exec protocol](exec-protocol.md#event-hrn)).
   Codex's `Reconnecting... n/5` line is an `info` event: the CLI retries its dropped model
   stream itself, and the run's status is what the turn's end says. It is the run's error
   only when the stream ends on it (an `error` event with the notice is then written at the end, since the CLI exits clean, and the

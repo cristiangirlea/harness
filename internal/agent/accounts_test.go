@@ -56,6 +56,32 @@ func TestAccountHomeReplacesTheChildEnvironment(t *testing.T) {
 	}
 }
 
+func TestToolEventsDoNotExposeTheAccountHome(t *testing.T) {
+	t.Setenv("HRN_CLI_HELPER", "env")
+	t.Setenv("PATH", t.TempDir())
+	home := t.TempDir()
+	b := helperCLI(func(_ []byte, emit func(Event), _ *Result) bool {
+		emit(Event{Kind: EventToolCall, Tool: "tool " + home, CallID: "id " + home, Text: home})
+		return true
+	})
+	b.name = "claude"
+	b.candidates = func() []string { return []string{os.Args[0]} }
+	b.Account, b.AccountHome = "team-a", home
+	calls := 0
+	res := b.Run(t.Context(), Task{Dir: t.TempDir()}, func(e Event) {
+		if e.Kind != EventToolCall {
+			return
+		}
+		calls++
+		if e.Tool != "tool [account home]" || e.CallID != "id [account home]" || e.Text != "[account home]" {
+			t.Errorf("event = %+v, want the account home hidden", e)
+		}
+	})
+	if calls == 0 {
+		t.Errorf("the helper gave no tool call: %+v", res)
+	}
+}
+
 func TestSetupAndCodexLookupsUseTheSelectedHome(t *testing.T) {
 	isolateSetupHome(t)
 	caller, home, dir := t.TempDir(), filepath.Join(t.TempDir(), "selected-account-home"), t.TempDir()
