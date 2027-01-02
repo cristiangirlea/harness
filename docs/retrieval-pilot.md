@@ -45,7 +45,7 @@ to every prompt.
 - **#827, before the comparison:** `hrn retrieval samples` and `hrn retrieval corpus-digest`. Done:
   PR #843.
 - **#825, not blocking:** the builder leaves out refused identifiers and names refused entries on
-  stderr. Done: the review step drops those entries and lists both in the report.
+  stderr. Done; the review step still drops those entries and lists both in the report.
 - **#826:** only for a later claude arm.
 - **Go/no-go:** rerun step 0 at the pilot revision (still free). Go only if at least 4 of the 7
   corpus-answerable tasks get their answer's file in the packet, and at least one of the three
@@ -226,12 +226,18 @@ curl -s -H @"$SECRETS/operator.header" -d @"$PILOT/project.json" "$HRN_SERVER_UR
 PROJECT=$(python -I -c "import json,sys;print(json.load(open(sys.argv[1]))['project']['id'])" "$SECRETS/project.json")
 ```
 
-Corpus: build, review, import, activate and digest:
+Corpus: build and review:
 
 ```bash
 printf '{"tenant_id":"%s","project_id":"%s","backend":"codex","model":"gpt-6.1-sol","revision":"%s"}' "$TENANT" "$PROJECT" "$R" > "$PILOT/scope.json"
 python -I -c "import json,sys;d=json.load(open(sys.argv[1]));d.update(origin='reviewed_source',reviewed_by='maintainer',review_evidence='docs/retrieval-pilot.md corpus list at '+d['revision']);json.dump(d,open(sys.argv[2],'w'))" "$PILOT/scope.json" "$PILOT/base.json"
 (cd "$CHECKOUT" && "$HRN" knowledge markdown -request "$PILOT/base.json" AGENTS.md CONTRIBUTING.md README.md server/README.md docs/commands.md docs/batches.md docs/evaluations.md docs/backends.md docs/permissions.md docs/run-records.md docs/workspaces.md) > "$PILOT/seed.json"
+```
+
+Stderr says which identifiers were left out and which entries the import would refuse. Drop those
+entries from `seed.json` and add both to the report's list, then import:
+
+```bash
 HRN_OPERATOR_TOKEN="$(cat "$SECRETS/operator")" "$HRN" knowledge import "$PILOT/seed.json" > "$PILOT/import.json"
 VERSION=$(python -I -c "import json,sys;print(json.load(open(sys.argv[1]))['version_id'])" "$PILOT/import.json")
 HRN_TENANT_TOKEN="$(cat "$SECRETS/tenant_token")" "$HRN" knowledge active "$PILOT/scope.json" > "$PILOT/active.json"
@@ -243,9 +249,8 @@ digest() { python -I -X utf8 -c "import json,sys,hashlib;e=json.load(open(sys.ar
 DIGEST=$(digest "$PILOT/inspect-out.json"); test "$DIGEST" = "$(digest "$PILOT/seed.json")" || { echo "stored version differs from the reviewed request"; exit 1; }
 ```
 
-`hrn knowledge markdown` says on stderr which identifiers it left out and which entries the import
-would refuse. Drop those entries from `seed.json` and add both to the report's list. Then step 0, one search per
-task, and the go/no-go check on the recorded sources, sizes and answers:
+Then step 0, one search per task, and the go/no-go check on the recorded sources, sizes and
+answers:
 
 ```bash
 python -I -X utf8 -c "import json,sys;s=json.load(open(sys.argv[1]));[json.dump(dict(s,query=t['prompt'],version_id=sys.argv[3]),open(sys.argv[4]+'/'+t['id']+'.json','w',encoding='utf-8'),ensure_ascii=False) for t in json.load(open(sys.argv[2],encoding='utf-8'))]" "$PILOT/scope.json" "$TASKS" "$VERSION" "$PILOT/search"

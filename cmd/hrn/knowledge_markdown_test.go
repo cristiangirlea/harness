@@ -230,14 +230,6 @@ func TestMarkdownIdentifiersComeFromCodeSpansAndPaths(t *testing.T) {
 			t.Fatalf("identifiers for %q = %#v, want %#v", tc.text, got, tc.want)
 		}
 	}
-	var text strings.Builder
-	for i := range 40 {
-		fmt.Fprintf(&text, "`ID_%d` ", i)
-	}
-	got := markdownIdentifiers(text.String())
-	if len(got) != 32 || got[31] != "ID_31" {
-		t.Fatalf("identifier cap = %#v", got)
-	}
 }
 
 func TestKnowledgeMarkdownLeavesOutWhatTheImportRefusesAndSaysSo(t *testing.T) {
@@ -290,6 +282,29 @@ entry 3: the import refuses its content ("ghp_"); edit or drop the entry
 		if pattern := retrieval.UnsafeText(e.Content, false); pattern != "" {
 			t.Errorf("the content still matches %q", pattern)
 		}
+	}
+}
+
+func TestScreeningKeeps32IdentifiersBesidesTheRefusedOnes(t *testing.T) {
+	text := "`.env` "
+	for i := range 40 {
+		text += fmt.Sprintf("`ID_%d` ", i)
+	}
+	entries := []retrieval.Entry{
+		{Key: "key", Content: "text", Source: "doc.md@revision", Identifiers: markdownIdentifiers(text)},
+		{Key: ".ssh/notes.md", Content: "text", Source: ".ssh/notes.md@revision"},
+	}
+	var notes bytes.Buffer
+	screenMarkdownEntries(entries, &notes)
+	if ids := entries[0].Identifiers; len(ids) != 32 || ids[0] != "ID_0" || ids[31] != "ID_31" {
+		t.Errorf("identifiers = %q", ids)
+	}
+	want := `entry 1 ("key"): left out an identifier that the import refuses (".env")
+entry 2: the import refuses its key (".ssh/"); edit or drop the entry
+entry 2: the import refuses its source (".ssh/"); edit or drop the entry
+`
+	if notes.String() != want {
+		t.Errorf("notes:\n%swant:\n%s", notes.String(), want)
 	}
 }
 

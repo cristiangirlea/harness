@@ -48,7 +48,7 @@ func runKnowledgeMarkdown(args []string, out, notes io.Writer) error {
 	return enc.Encode(in)
 }
 
-// screenMarkdownEntries drops the identifiers the import would refuse, and names the entries it would refuse.
+// screenMarkdownEntries keeps the first 32 identifiers the import takes, and names the entries it would refuse.
 func screenMarkdownEntries(entries []retrieval.Entry, notes io.Writer) {
 	for i := range entries {
 		e := &entries[i]
@@ -59,6 +59,9 @@ func screenMarkdownEntries(entries []retrieval.Entry, notes io.Writer) {
 		}
 		kept := []string{}
 		for _, id := range e.Identifiers {
+			if len(kept) == 32 {
+				break
+			}
 			if pattern := retrieval.UnsafeText(id, true); pattern != "" {
 				fmt.Fprintf(notes, "%s: left out an identifier that the import refuses (%q)\n", name, pattern)
 				continue
@@ -431,7 +434,7 @@ func markdownIdentifiers(content string) []string {
 	ids := []string{}
 	seen := map[string]bool{}
 	add := func(s string) {
-		if len(ids) < 32 && len(s) <= 256 && markdownIdentifier.MatchString(s) && !seen[s] {
+		if len(s) <= 256 && markdownIdentifier.MatchString(s) && !seen[s] {
 			seen[s] = true
 			ids = append(ids, s)
 		}
