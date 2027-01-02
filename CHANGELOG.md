@@ -69,14 +69,24 @@ All notable changes to this project are documented in this file. The format foll
   does not learn their names from it. If hrn is killed meanwhile, `hrn batch rm` refuses the worktree
   and says how to clear the marks that hide them ([batches](docs/batches.md)).
 - `hrn retrieval compare` counts runs that report their tokens without usage details, as claude runs
-  do. Such pairs were never comparable. Runs that were cut off stay out
-  ([retrieval pilot](docs/retrieval-pilot.md)).
+  do. Such pairs were never comparable. A run without those details that timed out, was canceled or
+  failed stays out, since its total may be partial ([retrieval pilot](docs/retrieval-pilot.md)).
 - `hrn knowledge markdown` leaves out identifiers that the knowledge import refuses, such as `.env`,
   and names on stderr every entry the import would refuse. They used to come up one per import try
   ([commands](docs/commands.md)).
 - On Windows `hrn update` and its rollback no longer give up when another program, such as a scanner,
   has `hrn.exe` open for a moment: a refused rename is tried again for up to three seconds
   ([commands](docs/commands.md#hrn-update)).
+
+### Security
+
+- The question before a write or a command shows the file that will really be written, the whole
+  command, or every argument of an MCP tool. A long text is marked row by row and counted, and characters
+  that hide or reorder text show as `�` ([permissions](docs/permissions.md)).
+- The git commands hrn guards in batches, run records and hand-overs no longer run hooks that newer git
+  versions read from the repository config. hrn refuses what it cannot turn off: a filter, merge driver
+  or hook whose name is not valid UTF-8, and a conditional include in that config when it makes a task
+  worktree ([permissions](docs/permissions.md)).
 
 ## [0.4.0] - 2026-12-22
 

@@ -297,13 +297,19 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02: The approval question is built from the input as the tool decodes it, cuts nothing and
+  marks every row that is not hrn's own (PR #1200). A file write still names only the file.
+- 2027-01-02: hrn's guarded git commands also turn off hooks named in the repository config, and batch
+  makes and removes task branches and worktrees through them (PR #1201). Slots and `hrn gc` keep
+  plain git for the rest, since a full guard would also turn off an operator's own hooks there.
 - 2027-01-02: #1180, `kernel.UnmarshalExact` decodes saved and streamed content blocks with the
   numbers as sent (PR #1189). A tool input that arrives whole keeps `1.0`, which used to become `1`.
 - 2027-01-02: #951, a batch marks hidden files `skip-worktree` while the agent runs (PR #1195). A
   killed hrn leaves the marks, so a slot with them is not reused and `hrn batch rm` refuses the
   worktree. An agent can still ask git for the names, which the issue accepts.
-- 2027-01-02: #826, a retrieval comparison counts an attempt without `usage_metadata` when its run
-  ended by itself (PR #1191). A cut-off run holds the tokens of its finished steps only and stays out.
+- 2027-01-02: #826, a retrieval comparison counts an attempt without `usage_metadata` unless its run
+  timed out, was canceled or failed (PR #1191): its total may hold the finished steps only. A run
+  stopped by its turn or budget limit counts.
 - 2027-01-02: #825, `hrn knowledge markdown` applies the import's deny list (PR #1196). It drops
   refused identifiers, and names refused entries but still writes them: the operator decides. A test
   keeps the two copies of the list the same.
