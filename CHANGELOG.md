@@ -77,6 +77,14 @@ All notable changes to this project are documented in this file. The format foll
 - On Windows `hrn update` and its rollback no longer give up when another program, such as a scanner,
   has `hrn.exe` open for a moment: a refused rename is tried again for up to three seconds
   ([commands](docs/commands.md#hrn-update)).
+- Two `hrn update` runs, or an update and a rollback, no longer work on the same copy at once, which
+  could delete the only copy of a build. The second waits up to ten seconds, then stops and changes
+  nothing. An empty `.hrn-update.lock` stays beside the binary ([commands](docs/commands.md#hrn-update)).
+- On the api backend an MCP tool's input schema reaches the model with its numbers as the server sent
+  them. Large ones were rounded, and one such as `1e400` left the tool without parameters.
+- `hrn retrieval compare` counts a run that ended `invalid_output` as a task that did not pass, where it
+  used to stop. It still stops at a `limited` run, and now says that a usage limit ended it
+  ([commands](docs/commands.md)).
 
 ### Security
 
