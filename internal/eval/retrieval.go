@@ -242,7 +242,7 @@ func taskTokens(t report.TaskUsage) (int64, bool) {
 	for _, a := range t.Attempts {
 		v, k, e := a.ModelTokens()
 		n += v
-		known = known && k && !e && a.Usage != nil && a.Usage.Status == "reported"
+		known = known && k && !e
 	}
 	return n, known
 }
