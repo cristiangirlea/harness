@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/batch"
@@ -494,6 +495,75 @@ func TestAnOlderRunMovesUpWhenAListedOneIsPruned(t *testing.T) {
 	}
 	if s.tally.loads != 3 {
 		t.Errorf("%d records read, want 3: each run once, and the older one once more for its row", s.tally.loads)
+	}
+}
+
+func TestARunWhoseRowCannotBeReadStaysOnTheCard(t *testing.T) {
+	for name, breakIt := range map[string]func(result string) error{
+		"damaged record":      func(result string) error { return os.WriteFile(result, []byte("{"), 0o600) },
+		"half removed by gc":  os.Remove,
+		"record read as none": func(result string) error { return os.WriteFile(result, nil, 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HRN_HOME", t.TempDir())
+			id := saveRunAs(t, "20261010-100000-aaaaaa", t.TempDir(), "fix the login bug")
+			s := &server{opt: Options{Runs: 50}}
+			// Counted for a viewer who may not list it.
+			if rows, _, _ := s.readRuns(owner.Viewer{ID: owner.Email("visitor@example.com")}); len(rows) != 0 {
+				t.Fatalf("a viewer who may read no run sees %q", listedIDs(rows))
+			}
+			result := filepath.Join(runlog.Root(), id, "result.json")
+			good, err := os.ReadFile(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := breakIt(result); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				rows, runs, err := s.readRuns(owner.LocalViewer())
+				if err != nil || len(rows) != 0 || purposeRowOf(t, cardOver(runs), "all").Cost != "$0.0100" {
+					t.Fatalf("rows %+v, %d runs on the card, error %v; want only the row gone", rows, len(runs), err)
+				}
+			}
+			if err := os.WriteFile(result, good, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rows, _, _ := s.readRuns(owner.LocalViewer()); listedIDs(rows) != id || rows[0].Status != "ok" {
+				t.Errorf("rows = %+v, want the run back once its record reads again", rows)
+			}
+		})
+	}
+}
+
+func TestAListedRunThatFinishesShowsItsResult(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	w, err := runlog.Create("claude", agent.Task{Prompt: "add a cache"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{opt: Options{Runs: 50}}
+	if rows, _, _ := s.readRuns(owner.LocalViewer()); len(rows) != 1 || rows[0].Status != "running" {
+		t.Fatalf("rows = %+v, want one running", rows)
+	}
+	if err := w.Close(agent.Result{Backend: "claude", Status: agent.StatusOK, CostUSD: 0.02}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, _ := s.readRuns(owner.LocalViewer()); len(rows) != 1 || rows[0].Status != "ok" || rows[0].Cost != "$0.0200" || rows[0].Since != "" {
+		t.Errorf("rows = %+v, want the finished run", rows)
+	}
+}
+
+func TestAKeptRowDoesNotKeepTheWholePrompt(t *testing.T) {
+	prompt := "/review\n" + strings.Repeat("x", 1<<12)
+	s := &server{}
+	line := s.listedRow(runlog.Record{ID: "20261010-100000-aaaaaa", Done: true, Task: agent.Task{Prompt: prompt}}).Prompt
+	if line != "/review" {
+		t.Fatalf("prompt line = %q", line)
+	}
+	at, start := uintptr(unsafe.Pointer(unsafe.StringData(line))), uintptr(unsafe.Pointer(unsafe.StringData(prompt)))
+	if at >= start && at < start+uintptr(len(prompt)) {
+		t.Error("the kept line is a part of the prompt's memory")
 	}
 }
 

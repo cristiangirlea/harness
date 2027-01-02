@@ -70,16 +70,17 @@ func (s *server) readRuns(v owner.Viewer) (rows []row, runs []tallied, err error
 		}
 		readable := v.CanReadRecord(t.owner, t.dir)
 		if readable && len(rows) < s.opt.Runs {
-			if t.row == nil {
-				if known {
-					if rec, err = c.load(id); err != nil {
-						continue
-					}
+			if !known {
+				t.row = s.listedRow(rec)
+			} else if t.row == nil {
+				// A record that cannot be read now, or that a prune has half removed, costs only its row.
+				if rec, err = c.load(id); err == nil && rec.Done {
+					t.row = s.listedRow(rec)
 				}
-				r := s.listedRow(rec)
-				t.row = &r
 			}
-			rows = append(rows, *t.row)
+			if t.row != nil {
+				rows = append(rows, *t.row)
+			}
 		}
 		if done {
 			kept[id] = t
@@ -100,11 +101,12 @@ func (c *runTally) load(id string) (runlog.Record, error) {
 }
 
 // listedRow is the same for every viewer: purpose comes before shortening, and hover titles never hold a full path.
-func (s *server) listedRow(rec runlog.Record) row {
+func (s *server) listedRow(rec runlog.Record) *row {
 	rec = s.cleanRecord(rec)
 	r := runRow(rec)
-	r.Prompt, _ = firstLine(viewer{home: s.home, system: s.system}.shortener(rec.Task.Dir).shorten(rec.Task.Prompt))
-	return r
+	line, _ := firstLine(viewer{home: s.home, system: s.system}.shortener(rec.Task.Dir).shorten(rec.Task.Prompt))
+	r.Prompt = strings.Clone(line) // a part of the prompt would keep all of it in memory
+	return &r
 }
 
 // repoOfRun is the repository a run recorded, or for an older record the remote of the checkout its folder is in.
