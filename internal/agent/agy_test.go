@@ -51,6 +51,9 @@ func TestHelperAgy(t *testing.T) {
 		os.Exit(2)
 	}
 	fmt.Print(string(data))
+	if os.Getenv("HRN_AGY_HANG") != "" {
+		time.Sleep(time.Minute)
+	}
 	if msg := os.Getenv("HRN_AGY_STDERR"); msg != "" {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(1)
@@ -165,6 +168,70 @@ func TestAgyStreamThatEndsAfterTheDeltasKeepsItsAnswerButNotItsUsage(t *testing.
 			}
 			if !strings.Contains(strings.Join(infos, "\n"), "without a result event") {
 				t.Fatalf("no note that the result is missing: %q", infos)
+			}
+		})
+	}
+}
+
+// pastDeadline ends like a context whose deadline passed, at the moment the test picks.
+type pastDeadline struct{ context.Context }
+
+func (pastDeadline) Value(any) any { return nil } // else a child context takes the inner error
+func (c pastDeadline) Err() error {
+	if c.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestAgyRunCutOffAfterAStepHasNoKnownUsage(t *testing.T) {
+	const step = `{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"part","usage":{"input_tokens":100,"output_tokens":10}}}` + "\n"
+	const result = `{"event":"result","result":{"status":"SUCCESS","response":"whole","usage":{"input_tokens":100,"output_tokens":10}}}` + "\n"
+	for _, c := range []struct {
+		name, stream string
+		hang         bool
+		status       Status
+		usage        string
+	}{
+		{"timeout", step, true, StatusTimeout, "missing"},
+		{"exit 1", step, false, StatusError, "missing"},
+		{"timeout after the result", step + result, true, StatusTimeout, "reported"},
+		{"exit 1 after the result", step + result, false, StatusError, "reported"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HRN_AGY_HELPER", "1")
+			t.Setenv("HRN_AGY_PROMPT", "work")
+			t.Setenv("HRN_AGY_STDERR", "connection lost")
+			if c.hang {
+				t.Setenv("HRN_AGY_HANG", "1")
+			}
+			fixture := filepath.Join(t.TempDir(), "cut.jsonl")
+			if err := os.WriteFile(fixture, []byte(c.stream), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HRN_AGY_FIXTURE", fixture)
+			b := NewAgyBackend()
+			args := b.args
+			b.name, b.candidates = os.Args[0], nil
+			b.args = func(task Task, file string) []string {
+				return append([]string{"-test.run=^TestHelperAgy$", "--"}, args(task, file)...)
+			}
+			inner, stop := context.WithCancel(t.Context())
+			defer stop()
+			last := "part"
+			if strings.Contains(c.stream, result) {
+				last = "whole"
+			}
+			res := b.Run(pastDeadline{inner}, Task{Prompt: "work", Dir: t.TempDir(), ForkSession: "previous-session", Options: Options{Mode: ModeReadOnly, Model: "requested-model", Effort: "high"}}, func(e Event) {
+				if c.hang && e.Kind == EventText && e.Text == last {
+					stop()
+				}
+			})
+			if res.Status != c.status || res.InputTokens != 100 || res.OutputTokens != 10 || res.Usage == nil || res.Usage.Status != c.usage {
+				t.Fatalf("result: %+v, usage %+v", res, res.Usage)
+			}
+			if _, known, _ := res.ModelTokens(); known != (c.usage == "reported") {
+				t.Fatalf("known = %v", known)
 			}
 		})
 	}

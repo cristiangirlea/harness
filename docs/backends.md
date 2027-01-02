@@ -101,7 +101,8 @@ Usage comes from the result event; output tokens already include thinking tokens
 and input tokens exclude cache reads. When agy exits 0 without a result event (a
 truncated stream), the run stays `ok` with the answer it streamed, its usage is marked
 `missing`, and an info line says no result arrived; the counters are what the finished
-(`DONE`) steps reported, if any, never an estimate. A requested model is retained, but marked as
+(`DONE`) steps reported, if any, never an estimate. Usage is `missing` in the same way when agy
+times out, is canceled or fails before its result. A requested model is retained, but marked as
 reported only if an event names one.
 
 | hrn mode | agy flags |

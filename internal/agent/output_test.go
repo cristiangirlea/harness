@@ -140,7 +140,7 @@ func TestOutputRepairHonoursStopsAndLimits(t *testing.T) {
 
 func TestOutputRepairCombinesReportedAndUnknownUsage(t *testing.T) {
 	for _, backend := range []string{"claude", "codex"} {
-		r := Result{Backend: backend, InputTokens: 10, CacheRead: 4, OutputTokens: 3}
+		r := Result{Backend: backend, Status: StatusOK, InputTokens: 10, CacheRead: 4, OutputTokens: 3}
 		if backend == "codex" {
 			r.Usage = &UsageMetadata{InputSemantics: "inclusive_cache", Status: "reported", CostStatus: "missing"}
 		}
@@ -156,6 +156,33 @@ func TestOutputRepairCombinesReportedAndUnknownUsage(t *testing.T) {
 		if _, known, _ := r.ModelTokens(); known {
 			t.Error("incomplete usage reported as known")
 		}
+	}
+}
+
+func TestOutputRepairThatWasCutOffLeavesTheTotalUnknown(t *testing.T) {
+	for _, c := range []struct {
+		backend string
+		status  Status
+		usage   *UsageMetadata
+		want    string
+	}{
+		{"opencode", StatusTimeout, nil, "missing"}, {"opencode", StatusError, nil, "missing"},
+		{"opencode", StatusCanceled, nil, "missing"}, {"opencode", StatusLimited, nil, "missing"},
+		{"opencode", StatusOK, nil, "reported"}, {"opencode", StatusMaxTurns, nil, "reported"},
+		{"claude", StatusError, nil, "reported"}, {"claude", StatusLimited, nil, "reported"}, {"gemini", StatusError, nil, "reported"},
+		{"opencode", StatusError, &UsageMetadata{InputSemantics: "exclusive_cache", Status: "reported", CostStatus: "reported"}, "reported"},
+	} {
+		first := Result{Backend: c.backend, Status: StatusOK, InputTokens: 900, OutputTokens: 100, CostUSD: 1}
+		next := Result{Backend: c.backend, Status: c.status, Usage: c.usage, InputTokens: 9, OutputTokens: 1, CostUSD: .5}
+		combineOutputUsage(&next, first)
+		if next.Usage.Status != c.want || next.Usage.CostStatus != c.want || next.InputTokens+next.OutputTokens != 1010 || next.CostUSD != 1.5 {
+			t.Errorf("%s %s: %+v, usage %+v", c.backend, c.status, next, next.Usage)
+		}
+	}
+	next := Result{Backend: "claude", Status: StatusTimeout}
+	combineOutputUsage(&next, Result{Backend: "claude", Status: StatusOK, InputTokens: 900, OutputTokens: 100, CostUSD: 1})
+	if next.Usage.Status != "missing" || next.Usage.CostStatus != "missing" {
+		t.Errorf("claude without a final report: usage %+v", next.Usage)
 	}
 }
 

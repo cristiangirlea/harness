@@ -120,6 +120,18 @@ func (r Result) ModelTokens() (int64, bool, bool) {
 	return total, status == "reported" || status == "estimated", status == "estimated"
 }
 
+// WholeUsage is false when nothing says whether the counters cover the whole run: it was cut off and has no metadata.
+func (r Result) WholeUsage() bool {
+	if r.Usage != nil {
+		return true
+	}
+	switch r.Status {
+	case StatusOK, StatusMaxTurns, StatusBudget, StatusRefused, StatusInvalidOutput:
+		return true
+	}
+	return false
+}
+
 // KnownCost distinguishes an explicitly reported zero from absent cost.
 func (r Result) KnownCost() (float64, bool, bool) {
 	if r.ValidateUsage() != nil {

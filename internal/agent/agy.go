@@ -66,6 +66,7 @@ func NewAgyBackend() *CLIBackend {
 		meteredEnv: AgyMeteredEnv(),
 		newParse:   newAgyParse,
 		end:        agyStreamEnded,
+		exited:     agyUsageWithoutResult,
 		// Agy uses the fork hook but resumes its session in place.
 		forks:          true,
 		resumesInPlace: true,
@@ -180,11 +181,16 @@ func newAgyParse() func([]byte, func(Event), *Result) bool {
 	}
 }
 
-// Without a result event, only finished steps supply usage.
+// Without a result event only finished steps supply usage, however the run ended.
+func agyUsageWithoutResult(_ Task, _ time.Time, res *Result, _ func(Event), _ int) {
+	if res.Status == "" {
+		res.Usage = &UsageMetadata{InputSemantics: "exclusive_cache", Status: "missing", CostStatus: "missing"}
+	}
+}
+
 func agyStreamEnded(emit func(Event), res *Result, _ bool) {
 	if res.Status != "" {
 		return
 	}
-	res.Usage = &UsageMetadata{InputSemantics: "exclusive_cache", Status: "missing", CostStatus: "missing"}
 	emit(Event{Time: time.Now(), Kind: EventInfo, Text: "agy exited without a result event: the answer is what it streamed, and the usage is only what its finished steps reported"})
 }
