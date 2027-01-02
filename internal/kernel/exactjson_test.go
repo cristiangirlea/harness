@@ -15,11 +15,11 @@ func TestUnmarshalExact(t *testing.T) {
 		t.Errorf("round trip = %s (err %v), want %s", back, err, sent)
 	}
 
-	for _, bad := range []string{``, `{`, `{} {}`, `{}x`, `{"n":01}`, `[]`} {
-		var into map[string]any
-		want := json.Unmarshal([]byte(bad), &into) != nil
-		if err := UnmarshalExact([]byte(bad), &into); err == nil || !want {
-			t.Errorf("UnmarshalExact(%q) = %v, want an error as json.Unmarshal gives", bad, err)
+	for _, bad := range []string{``, ` `, `{`, `{} {}`, `{}x`, `{"n":01}`, `[]`} {
+		var into, same map[string]any
+		want := json.Unmarshal([]byte(bad), &same)
+		if err := UnmarshalExact([]byte(bad), &into); err == nil || want == nil || err.Error() != want.Error() || into != nil {
+			t.Errorf("UnmarshalExact(%q) = %v with %v decoded, want %v", bad, err, into, want)
 		}
 	}
 }
