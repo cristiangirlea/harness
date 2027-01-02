@@ -35,6 +35,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- Concurrent `hrn bot stats` and `hrn runs prune` calls no longer append duplicate rows to
+  the experience ledger. Thanks to [@Lazarus-coder](https://github.com/Lazarus-coder)
+  for the fix and regression tests ([#1219](https://github.com/cristiangirlea/harness/pull/1219)).
 - `hrn update --file` installs an edited build over another edited build of the same commit again.
   Since the first release tag the two counted as the same, and backups carried the whole module
   version in their name instead of the short commit ([commands](docs/commands.md#hrn-update)).
