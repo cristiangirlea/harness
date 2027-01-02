@@ -127,9 +127,8 @@ default names would collide. Both use backend `codex`, model `gpt-6.1-sol`, the 
 and lean setting, `mode: readonly`, `max_turns: 30`, `timeout: 10m`, `parallel: 1`, the default
 `rerun_unstarted` (only cells whose backend never started run again), and no judge.
 
-Of the two plans in use, only codex runs report usage the comparison accepts (agy's do too, but
-agy is not part of this pilot). A claude arm (`sonnet`, 60 more runs) can follow #826 as a
-separate pilot. The `api` backend stays out.
+The pilot runs codex only. Since #826 the comparison also accepts claude runs, so a claude arm
+(`sonnet`, 60 more runs) can follow as a separate pilot. The `api` backend stays out.
 
 **Retry workflow experiment.** Increment 4 also asks for a separately labelled experiment with
 the same finite retry policy in both variants. It is deferred to its own plan (decision 4): eval
