@@ -79,6 +79,9 @@ and leases the first one that has no lease and nothing in it:
   stderr. hrn never cleans or
   resets someone's files. Ignored files (build output) are never
   touched.
+- A file marked `skip-worktree` counts as a change too, since `git status` does not show what
+  happened to it. A batch that was killed while it [hid files](batches.md#batches) leaves such
+  a slot. In a sparse checkout, which marks what it leaves out, it does not count.
 - `--branch NAME` checks out the local branch of that name, or origin's branch of that
   name, tracked. If neither exists, it makes a new branch from the base. Git refuses a
   branch that is checked out in another worktree; hrn shows git's message and releases
