@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02: #1197, an update or rollback locks the copy's folder and reads the version again once it
+  holds the lock (PR #1203). The lock file is never removed, since that could let two runs in. hrn v0.4.0
+  and earlier do not look at it.
+- 2027-01-02: #1187, `tools.FromMCP` decodes a tool's schema with `kernel.UnmarshalExact` (PR #1204).
+- 2027-01-02: #1190, a retrieval comparison accepts `invalid_output` as a failed task and still refuses
+  `limited` (PR #1205): the plan ended that run, so a failure would blame the variant.
 - 2027-01-02: The approval question is built from the input as the tool decodes it, cuts nothing and
   marks every row that is not hrn's own (PR #1200). A file write still names only the file.
 - 2027-01-02: hrn's guarded git commands also turn off hooks named in the repository config, and batch
