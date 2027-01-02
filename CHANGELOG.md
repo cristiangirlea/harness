@@ -58,9 +58,9 @@ All notable changes to this project are documented in this file. The format foll
 - On Windows `hrn batch verify` no longer loses its receipt when it is canceled or runs out of time
   while saving it and another program, such as a scanner, has the unfinished file open
   ([run records](docs/run-records.md#batch-verification-receipts)).
-- Large numbers in the answers of MCP servers and of the control server reach the agent as they were
-  sent. hrn rounded those above 2^53, so an id could change by one, and a number such as `1e400` made
-  the whole result fail.
+- Large numbers in the structured answers of MCP servers and of the control server are kept as they
+  were sent. hrn rounded those above 2^53, so an id could change by one, and a number such as `1e400`
+  made the whole result fail. Numbers in text answers were never changed.
 - The approval prompt, the run display and the watch page show the numbers in a tool call's arguments
   as they were sent. An id above 2^53 could be shown one off from the id the tool received.
 

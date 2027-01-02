@@ -310,8 +310,10 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   the first holds its slot until a second runs, within 20 seconds.
 - 2027-01-02: #1144, the bot display test backdates the run's recorded start by a minute (PR #1182),
   so a clock that steps or ticks coarsely no longer decides it.
-- 2027-01-02: #995, the tests that stop a proxy or server check its own listener, which answers a
-  second close with `net.ErrClosed` (PR #1183). Dialling the freed port could reach another test.
+- 2027-01-02: #995, four tests that stop a proxy or server check its own listener, which answers a
+  second close with `net.ErrClosed` (PR #1183). Dialling the freed port could reach another test. The
+  one in `internal/agent` cannot reach the listener: it checks that whatever answers on the port no
+  longer knows the run's token.
 - 2027-01-01: #1174, a verification receipt's partial file has a random name (PR #1176), so one that
   Windows would not remove no longer stops the second publish of a canceled verification. The link
   still keeps a receipt from being replaced. A partial left behind stays in the folder and is never
