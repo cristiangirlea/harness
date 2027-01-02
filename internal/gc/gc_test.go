@@ -1849,3 +1849,22 @@ func TestGCReadsRevisionsEvenWhenFilesHaveTheirNames(t *testing.T) {
 		})
 	}
 }
+
+func TestGCDoesNotRunAnFsmonitorFromTheRepositoryConfig(t *testing.T) {
+	f := newFixture(t)
+	path, _ := f.worktree("wt", "feature")
+	dir := t.TempDir()
+	marker, script := filepath.ToSlash(filepath.Join(dir, "ran")), filepath.ToSlash(filepath.Join(dir, "monitor.sh"))
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.repo, "config", "core.fsmonitor", script)
+	find(t, f.scan(), path)
+	if exists(marker) {
+		t.Fatal("the fsmonitor program ran during the scan")
+	}
+	git(t, path, "status")
+	if !exists(marker) {
+		t.Fatal("control: plain git status did not run the program")
+	}
+}

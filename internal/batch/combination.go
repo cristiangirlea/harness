@@ -110,7 +110,6 @@ func snapshotLocked(ctx context.Context, res Result, ids []string, publish func(
 	if err != nil {
 		return empty, err
 	}
-	defer g.close()
 	g.pin = append(g.pin, "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull, "GIT_OPTIONAL_LOCKS=0")
 	dir, err := g.stdout(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {

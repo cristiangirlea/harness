@@ -82,7 +82,6 @@ func TestCommitChangesWithAFailingBranchReadEndsWithoutRetry(t *testing.T) {
 				if err != nil {
 					return agent.Result{Status: agent.StatusError, Error: err.Error()}
 				}
-				defer g.close()
 				status, err := g.stdout(ctx, "status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all")
 				if err != nil || status != "?? out.txt\x00" {
 					return agent.Result{Status: agent.StatusError, Error: "status did not report out.txt"}

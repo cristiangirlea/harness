@@ -77,7 +77,6 @@ func commitWorktreeChecked(wt, branch, message string, mode commitMode, checkPla
 	if err != nil {
 		return "", "", err
 	}
-	defer g.close()
 	statusArgs := []string{"status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=all"}
 	if mode != commitAttempt {
 		statusArgs = append(statusArgs, "--untracked-files=all")
@@ -214,7 +213,6 @@ func readGitTips(wt, branch string, requireBranch bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer g.close()
 	if requireBranch {
 		current, err := g.out(ctx, "branch", "--show-current")
 		if err != nil {
@@ -256,7 +254,6 @@ func agentCommit(wt, branch, base string) (sha, note string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	defer g.close()
 	// for-each-ref matches descendants too; require the exact ref.
 	out, err := g.stdout(ctx, "for-each-ref", "--format=%(refname) %(objectname)", "--", ref)
 	if err != nil {
@@ -283,10 +280,10 @@ func agentCommit(wt, branch, base string) (sha, note string, err error) {
 // Agent config must not execute hooks, drivers, signing or maintenance.
 // Use GIT_CONFIG_KEY/VALUE (-c splits filter names at '='); never enter submodules, whose config the agent writes.
 type agentGit struct {
-	dir   string
-	hooks string
-	temp  bool // hooks is an empty directory close removes
-	pin   []string
+	dir     string
+	hooks   string
+	noHooks bool // the operator's own hooks stay off too
+	pin     []string
 }
 
 // Disable all hooks in agent worktrees.
@@ -295,12 +292,12 @@ func newAgentGit(ctx context.Context, dir string) (*agentGit, error) {
 	if err != nil {
 		return nil, err
 	}
-	return g, g.emptyHooks()
+	return g, g.hooksOff()
 }
 
-func (g *agentGit) emptyHooks() (err error) {
-	g.hooks, err = os.MkdirTemp("", "hrn-empty-hooks-")
-	g.temp = err == nil
+func (g *agentGit) hooksOff() (err error) {
+	g.noHooks = true
+	g.hooks, err = gitenv.NoHooks()
 	return err
 }
 
@@ -337,19 +334,28 @@ func newRepoGit(ctx context.Context, root string) (*agentGit, error) {
 }
 
 func operatorHooksPath(ctx context.Context, dir string, pin []string) string {
-	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "--get-regexp", `^core\.hookspath$`)
+	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "-z", "--get-regexp", `^core\.hookspath$`)
 	if err != nil {
 		return ""
 	}
 	path := ""
-	for _, line := range strings.Split(out, "\n") {
-		scope, entry, _ := strings.Cut(line, "\t")
-		switch scope {
+	// Only -z tells a newline in the repository's own value from the next entry.
+	for entries := strings.Split(out, "\x00"); len(entries) > 1; entries = entries[2:] {
+		switch entries[0] {
 		case "global", "system", "command":
-			_, path, _ = strings.Cut(entry, " ")
+			_, path, _ = strings.Cut(entries[1], "\n")
 		}
 	}
 	return path
+}
+
+// repoOut changes the operator's repository without running programs its shared config names.
+func repoOut(ctx context.Context, root string, args ...string) (string, error) {
+	g, err := newRepoGit(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return g.out(ctx, args...)
 }
 
 // Find .git directly; shared core.worktree can redirect rev-parse.
@@ -391,32 +397,39 @@ func pinnedGit(ctx context.Context, dir string) (*agentGit, error) {
 	return &agentGit{dir: dir, pin: []string{"GIT_DIR=" + strings.TrimSpace(gitDir), work, "GIT_NO_LAZY_FETCH=1"}}, nil
 }
 
-func (g *agentGit) close() {
-	if g.temp {
-		_ = os.RemoveAll(g.hooks)
-	}
-}
-
 func (g *agentGit) out(ctx context.Context, args ...string) (string, error) {
-	return gitOutEnv(ctx, g.dir, g.env(ctx), "", args...)
+	return g.in(ctx, "", args...)
 }
 
 func (g *agentGit) in(ctx context.Context, stdin string, args ...string) (string, error) {
-	return gitOutEnv(ctx, g.dir, g.env(ctx), stdin, args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitOutEnv(ctx, g.dir, env, stdin, args...)
 }
 
 func (g *agentGit) stdout(ctx context.Context, args ...string) (string, error) {
-	return gitStdoutEnv(ctx, g.dir, g.env(ctx), args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitStdoutEnv(ctx, g.dir, env, args...)
 }
 
 // Untranslated wording keeps a value git prints the same on every machine.
 func (g *agentGit) stdoutIn(ctx context.Context, stdin string, args ...string) (string, error) {
-	return gitStdoutIn(ctx, g.dir, append(g.env(ctx), "LC_ALL=C", "LANGUAGE="), stdin, args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitStdoutIn(ctx, g.dir, append(env, "LC_ALL=C", "LANGUAGE="), stdin, args...)
 }
 
 // Rescan: agent descendants can install filters between commands.
-func (g *agentGit) env(ctx context.Context) []string {
-	return append(slices.Clone(g.pin), configEnv(agentConfigOverrides(ctx, g.dir, g.pin, g.hooks))...)
+func (g *agentGit) env(ctx context.Context) ([]string, error) {
+	pairs, err := agentConfigOverrides(ctx, g.dir, g.pin, g.hooks, g.noHooks)
+	return append(slices.Clone(g.pin), configEnv(pairs)...), err
 }
 
 // Append guards last so they override operator entries.
@@ -434,8 +447,8 @@ func configEnv(pairs [][2]string) []string {
 	return append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+len(pairs)))
 }
 
-// Block local/worktree programs; trust global/system drivers.
-func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks string) [][2]string {
+// Block local/worktree programs; trust global/system drivers, and hooks unless noHooks.
+func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks string, noHooks bool) ([][2]string, error) {
 	pairs := [][2]string{
 		{"core.hooksPath", hooks},
 		{"maintenance.auto", "false"},
@@ -444,19 +457,32 @@ func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks s
 		{"status.submoduleSummary", "false"},
 		{"submodule.recurse", "false"},
 	}
-	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "--get-regexp",
-		`^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|core\.fsmonitor|gpg\..*program|gpg\.ssh\.defaultkeycommand|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`)
+	// In a UTF-8 locale the pattern would pass over a name with an invalid byte.
+	out, err := gitStdoutEnv(ctx, dir, append(slices.Clone(pin), "LC_ALL=C"), "config", "--show-scope", "--name-only", "-z", "--get-regexp",
+		`^(hook\..*\.(command|event)|filter\..*\.(clean|smudge|process)|merge\..*\.driver|core\.fsmonitor|gpg\..*program|gpg\.ssh\.defaultkeycommand|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`)
 	if err != nil {
-		return pairs
+		return pairs, nil
 	}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		scope, entry, _ := strings.Cut(line, "\t")
-		switch scope {
-		case "global", "system", "command":
+	for entries := strings.Split(out, "\x00"); len(entries) > 1; entries = entries[2:] {
+		scope, key := entries[0], entries[1]
+		operators := scope == "global" || scope == "system" || scope == "command"
+		hook, isHook := strings.CutPrefix(key, "hook.")
+		if operators && !(isHook && noHooks) {
 			continue
 		}
-		key, _, _ := strings.Cut(entry, " ")
+		if err := gitenv.Overridable(key); err != nil {
+			return nil, err
+		}
+		// Git runs hooks named in its config whatever core.hooksPath says.
+		if isHook {
+			name := hook[:strings.LastIndexByte(hook, '.')]
+			if !seen["hook:"+name] {
+				seen["hook:"+name] = true
+				pairs = append(pairs, [2]string{"hook." + name + ".enabled", "false"})
+			}
+			continue
+		}
 		switch {
 		case key == "extensions.partialclone" || strings.HasPrefix(key, "remote."):
 			// Promisor remotes could start a transport during hrn's git commands.
@@ -511,7 +537,7 @@ func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks s
 			)
 		}
 	}
-	return pairs
+	return pairs, nil
 }
 
 func hasChanges(wt string) (bool, error) {
@@ -533,7 +559,6 @@ func leftMarked(wt string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer g.close()
 	tags, err := g.indexTags(ctx)
 	if err != nil {
 		return false, err
@@ -554,7 +579,6 @@ func cleanTree(ctx context.Context, dir string, hide []string) bool {
 	if err != nil {
 		return false
 	}
-	defer g.close()
 	status, err := g.stdout(ctx, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return false
@@ -575,7 +599,6 @@ func dirtyPaths(ctx context.Context, dir string, untracked bool) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	defer g.close()
 	args := []string{"status", "--porcelain", "--ignore-submodules=all"}
 	if !untracked {
 		args = append(args, "--untracked-files=no")
@@ -614,7 +637,6 @@ func Diff(ctx context.Context, res Result, taskID string) (diff string, untracke
 	if err != nil {
 		return "", nil, err
 	}
-	defer g.close()
 	against := "HEAD"
 	if _, err := g.stdout(ctx, "rev-parse", "-q", "--verify", "HEAD^{commit}"); err != nil {
 		// An orphan checkout leaves HEAD unborn; its files still compare with the base.
@@ -639,13 +661,16 @@ func CheckoutTree(ctx context.Context, repo, commit, dir string) error {
 	if err != nil {
 		return err
 	}
-	defer g.close()
 	scratch, err := os.MkdirTemp("", "hrn-index-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	env := append(g.env(ctx), "GIT_INDEX_FILE="+filepath.Join(scratch, "index"), "GIT_WORK_TREE="+dir)
+	env, err := g.env(ctx)
+	if err != nil {
+		return err
+	}
+	env = append(env, "GIT_INDEX_FILE="+filepath.Join(scratch, "index"), "GIT_WORK_TREE="+dir)
 	// Block fsmonitor and aliases like GIT~1 that could overwrite .git.
 	guard := []string{"-c", "core.fsmonitor=false", "-c", "core.protectNTFS=true", "-c", "core.protectHFS=true"}
 	if _, err := gitOutEnv(ctx, g.dir, env, "", append(slices.Clone(guard), "read-tree", "--", commit+"^{tree}")...); err != nil {
@@ -661,7 +686,7 @@ func Head(ctx context.Context, dir string) (string, error) {
 }
 
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	return gitOutEnv(ctx, dir, nil, "", args...)
+	return gitOutEnv(ctx, dir, configEnv([][2]string{{"core.fsmonitor", "false"}}), "", args...)
 }
 
 func gitOutEnv(ctx context.Context, dir string, env []string, stdin string, args ...string) (string, error) {

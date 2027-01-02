@@ -76,8 +76,6 @@ func hideFiles(ctx context.Context, dir, base string, globs []string) (*hiddenFi
 	if err != nil {
 		return h, err
 	}
-	// Closed before the agent runs: a hook it wrote into that folder would run as hrn in the restore.
-	defer g.close()
 	h.dir, h.pin = g.dir, g.pin
 	out, err := g.stdout(ctx, "ls-tree", "-r", "-z", "--name-only", "--end-of-options", base)
 	if err != nil {
@@ -138,10 +136,9 @@ func (h *hiddenFiles) unmark() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	g := &agentGit{dir: h.dir, pin: h.pin}
-	if err := g.emptyHooks(); err != nil {
+	if err := g.hooksOff(); err != nil {
 		return err
 	}
-	defer g.close()
 	tags, err := g.indexTags(ctx)
 	if err != nil {
 		return err

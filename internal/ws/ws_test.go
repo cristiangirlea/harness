@@ -1569,3 +1569,24 @@ func TestCommitCountsReadHEADOnlyAsARevision(t *testing.T) {
 		})
 	}
 }
+
+func TestSlotsDoNotRunAnFsmonitorFromTheRepositoryConfig(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	marker, script := filepath.ToSlash(filepath.Join(dir, "ran")), filepath.ToSlash(filepath.Join(dir, "monitor.sh"))
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf ran > '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, f.repo, "config", "core.fsmonitor", script)
+	got := f.take(TakeOptions{Branch: "hrn/t1", Holder: "batch b task t1", PID: os.Getpid()})
+	if err := Release(context.Background(), got, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the fsmonitor program ran, or its marker could not be read: %v", err)
+	}
+	git(t, got.Path, "status")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("control: plain git status did not run the program: %v", err)
+	}
+}

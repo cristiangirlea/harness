@@ -176,7 +176,6 @@ func mergeBranch(ctx context.Context, root string, tr TaskResult, tip string, sq
 	if err != nil {
 		return "", false, err
 	}
-	defer g.close()
 	args := []string{"merge", "--squash", "--end-of-options", tip}
 	if !squash {
 		// Let git retain its destination, shortlog and branch-description settings.
@@ -284,7 +283,6 @@ func undoMerge(root string, cause error) error {
 	if err != nil {
 		return fmt.Errorf("%w; and the tree could not be restored: %v", cause, err)
 	}
-	defer g.close()
 	if _, err := g.out(ctx, "merge", "--abort"); err == nil {
 		return cause
 	}

@@ -89,6 +89,8 @@ func TestRunChangedFilesDoesNotRunIndexHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".git", "hooks", "post-index-change"), []byte("#!/bin/sh\necho ran > '"+marker+"'\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	git("config", "hook.named in the config.event", "post-index-change")
+	git("config", "hook.named in the config.command", "echo ran > '"+marker+"'")
 	stamp := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(file, stamp, stamp); err != nil {
 		t.Fatal(err)

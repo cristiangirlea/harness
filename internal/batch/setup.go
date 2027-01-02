@@ -29,9 +29,12 @@ func SetupCommit(ctx context.Context, repo, head, source string, paths []string)
 	if err != nil {
 		return out, err
 	}
-	defer g.close()
 	// Environment pathspec modes must not reinterpret the supplied patterns.
-	base := append(g.env(ctx), "GIT_LITERAL_PATHSPECS=0", "GIT_GLOB_PATHSPECS=0", "GIT_NOGLOB_PATHSPECS=0", "GIT_ICASE_PATHSPECS=0")
+	env, err := g.env(ctx)
+	if err != nil {
+		return out, err
+	}
+	base := append(env, "GIT_LITERAL_PATHSPECS=0", "GIT_GLOB_PATHSPECS=0", "GIT_NOGLOB_PATHSPECS=0", "GIT_ICASE_PATHSPECS=0")
 	resolve := func(rev string) (string, error) {
 		return gitOutEnv(ctx, g.dir, base, "", "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
 	}
@@ -66,7 +69,7 @@ func SetupCommit(ctx context.Context, repo, head, source string, paths []string)
 		return out, err
 	}
 	defer os.RemoveAll(scratch)
-	env := append(slices.Clone(base), "GIT_INDEX_FILE="+filepath.Join(scratch, "index"))
+	env = append(slices.Clone(base), "GIT_INDEX_FILE="+filepath.Join(scratch, "index"))
 	if _, err := gitOutEnv(ctx, g.dir, env, "", "read-tree", "--", head+"^{tree}"); err != nil {
 		return out, err
 	}

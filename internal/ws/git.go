@@ -39,8 +39,9 @@ func cleanEnv() []string {
 	return env
 }
 
+// The repository config is shared with agents, and core.fsmonitor there can name a program.
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.fsmonitor=false"}, args...)...)
 	nowindow.Set(cmd)
 	cmd.Env = cleanEnv()
 	return cmd

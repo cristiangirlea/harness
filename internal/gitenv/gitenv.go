@@ -3,6 +3,7 @@ package gitenv
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/cristiangirlea/harness/internal/nowindow"
 )
+
+// NoHooks is a core.hooksPath no hook can be put under: hrn's own program, a file where git wants a folder.
+func NoHooks() (string, error) { return os.Executable() }
 
 type versionCache struct {
 	mu               sync.Mutex

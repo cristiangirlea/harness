@@ -55,7 +55,7 @@ func takeSlotFlow(ctx context.Context, spec *Spec, batchID string, kept *keptSlo
 	if _, err := gitOut(ctx, root, "check-ref-format", ref); err != nil {
 		return ws.Taken{}, err
 	}
-	if _, err := gitOut(ctx, root, "branch", "--", branch, base); err != nil {
+	if _, err := repoOut(ctx, root, "branch", "--", branch, base); err != nil {
 		return ws.Taken{}, err
 	}
 	_ = made(true) // unsaved, the branch is only left behind if hrn crashes
@@ -269,7 +269,7 @@ func dropBranch(root, branch string) {
 	if _, err := gitOut(ctx, root, "show-ref", "--verify", "--quiet", "--", ref); err != nil {
 		return
 	}
-	_, _ = gitOut(ctx, root, "branch", "-D", "--", branch)
+	_, _ = repoOut(ctx, root, "branch", "-D", "--", branch)
 }
 
 // Release at base so branch deletion cannot leave an unreferenced slot tip.
