@@ -113,6 +113,7 @@ func sameFile(t *testing.T, a, b string) bool {
 	return string(x) == string(y)
 }
 
+// names leaves out the lock file, which stays on purpose.
 func names(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -121,7 +122,9 @@ func names(t *testing.T, dir string) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		out = append(out, e.Name())
+		if e.Name() != lockName {
+			out = append(out, e.Name())
+		}
 	}
 	return out
 }

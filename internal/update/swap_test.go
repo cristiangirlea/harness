@@ -7,8 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 var (
@@ -110,6 +113,9 @@ func TestSwapPutsTheBackupBackWhenTheNewBinaryDoesNotAnswer(t *testing.T) {
 	calls := 0
 	version := func(ctx context.Context, path string) (Version, error) {
 		calls++
+		if path == target && calls == 1 {
+			return parse(t, oldLine), nil
+		}
 		if path == target {
 			return parse(t, "hrn 0.2.0 (go1.26.4, cafe12345678)"), nil
 		}
@@ -128,7 +134,7 @@ func TestSwapPutsTheBackupBackWhenTheNewBinaryDoesNotAnswer(t *testing.T) {
 	if got := names(t, filepath.Dir(target)); len(got) != 1 {
 		t.Errorf("files beside the target after the restore: %v; want only the target", got)
 	}
-	if calls == 0 {
+	if calls < 2 {
 		t.Error("the new file was never run with version")
 	}
 }
@@ -182,7 +188,7 @@ func TestRollbackSwapsTheNewestBackupBackIn(t *testing.T) {
 	}
 	later := stamp.Add(90 * time.Minute)
 
-	restored, err := Rollback(ctx, target, later, version)
+	restored, err := Rollback(ctx, target, parse(t, newLine), later, version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +215,7 @@ func TestRollbackSwapsTheNewestBackupBackIn(t *testing.T) {
 
 func TestRollbackRefusesWithoutABackup(t *testing.T) {
 	target, _, version := installation(t)
-	_, err := Rollback(context.Background(), target, stamp, version)
+	_, err := Rollback(context.Background(), target, parse(t, oldLine), stamp, version)
 	if !errors.Is(err, ErrNoBackup) {
 		t.Fatalf("err = %v; want ErrNoBackup", err)
 	}
@@ -225,7 +231,7 @@ func TestRollbackUndoesItselfWhenTheBackupDoesNotAnswer(t *testing.T) {
 	os.WriteFile(backup, []byte("not a program"), 0o755)
 	before, _ := os.ReadFile(target)
 
-	_, err := Rollback(context.Background(), target, stamp, version)
+	_, err := Rollback(context.Background(), target, parse(t, oldLine), stamp, version)
 	if err == nil {
 		t.Fatal("a backup that is not hrn was rolled in")
 	}
@@ -235,5 +241,83 @@ func TestRollbackUndoesItselfWhenTheBackupDoesNotAnswer(t *testing.T) {
 	}
 	if b, err := os.ReadFile(backup); err != nil || string(b) != "not a program" {
 		t.Errorf("the backup file changed: %q %v", b, err)
+	}
+}
+
+// The rollback starts while the update asks its new build for the version.
+func TestARollbackDuringAnUpdateLosesNoBuild(t *testing.T) {
+	old := lockWait
+	lockWait = 100 * time.Millisecond
+	t.Cleanup(func() { lockWait = old })
+	target, candidate, version := installation(t)
+	ctx := context.Background()
+	older := filepath.Join(filepath.Dir(target), "hrn-cafe12345678-20261001-0000.prev"+filepath.Ext(target))
+	fakeHrn(t, older, "the older build")
+	kept, err := os.ReadFile(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rollbackErr error
+	during := func(ctx context.Context, path string) (Version, error) {
+		if v, err := version(ctx, path); err != nil || v.Line != newLine {
+			return v, err
+		}
+		_, rollbackErr = Rollback(ctx, target, parse(t, newLine), stamp.Add(time.Minute), version)
+		return version(ctx, path)
+	}
+	if _, err := Swap(ctx, target, candidate, parse(t, oldLine), parse(t, newLine), stamp, during); err != nil {
+		t.Errorf("swap: %v", err)
+	}
+	if rollbackErr == nil || !strings.Contains(rollbackErr.Error(), "another hrn update is working in") {
+		t.Errorf("rollback: %v, want it refused", rollbackErr)
+	}
+	if got, err := os.ReadFile(older); err != nil || string(got) != string(kept) {
+		t.Errorf("the older build is gone: %v", err)
+	}
+	if !sameFile(t, target, candidate) {
+		t.Error("the target is not the candidate")
+	}
+}
+
+func TestTwoUpdatesInDifferentMinutesKeepTheOldBuild(t *testing.T) {
+	target, candidate, version := installation(t)
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = Swap(context.Background(), target, candidate, parse(t, oldLine), parse(t, newLine), stamp.Add(time.Duration(i)*time.Minute), version)
+		})
+	}
+	wg.Wait()
+	if first, second := errs[0] == nil, errs[1] == nil; first == second {
+		t.Fatalf("errors %v; want one update to work", errs)
+	}
+	for _, err := range errs {
+		if err != nil && !strings.Contains(err.Error(), "another update changed it to") {
+			t.Errorf("the second update: %v", err)
+		}
+	}
+	backups, err := Backups(target)
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups %v, %v; want one", backups, err)
+	}
+	if got, err := os.ReadFile(backups[0]); err != nil || string(got) != string(before) {
+		t.Errorf("the backup is not the old build (%v)", err)
+	}
+}
+
+func TestAnUpdateWaitsForAnotherInTheSameFolder(t *testing.T) {
+	target, candidate, version := installation(t)
+	unlock, ok, err := ws.TryLock(filepath.Join(filepath.Dir(target), lockName))
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	time.AfterFunc(200*time.Millisecond, unlock)
+	if _, err := Swap(context.Background(), target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version); err != nil {
+		t.Errorf("swap: %v", err)
 	}
 }

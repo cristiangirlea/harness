@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+func TestTryLockWorksOnAFileItMayOnlyRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "other user's.lock")
+	if err := os.WriteFile(path, nil, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o644) })
+	unlock, ok, err := TryLock(path)
+	if !ok || err != nil {
+		t.Fatalf("ok = %v, %v", ok, err)
+	}
+	if _, again, err := TryLock(path); again || err != nil {
+		t.Errorf("a second lock: %v, %v; want it refused", again, err)
+	}
+	unlock()
+}
+
 func TestLockFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "merge.lock")
 	release, busy, err := LockFile(path, "first merger")
