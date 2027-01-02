@@ -334,16 +334,16 @@ func newRepoGit(ctx context.Context, root string) (*agentGit, error) {
 }
 
 func operatorHooksPath(ctx context.Context, dir string, pin []string) string {
-	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "--get-regexp", `^core\.hookspath$`)
+	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "-z", "--get-regexp", `^core\.hookspath$`)
 	if err != nil {
 		return ""
 	}
 	path := ""
-	for _, line := range strings.Split(out, "\n") {
-		scope, entry, _ := strings.Cut(line, "\t")
-		switch scope {
+	// Only -z tells a newline in the repository's own value from the next entry.
+	for entries := strings.Split(out, "\x00"); len(entries) > 1; entries = entries[2:] {
+		switch entries[0] {
 		case "global", "system", "command":
-			_, path, _ = strings.Cut(entry, " ")
+			_, path, _ = strings.Cut(entries[1], "\n")
 		}
 	}
 	return path

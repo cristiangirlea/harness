@@ -671,3 +671,25 @@ func TestBranchCleanupDoesNotRunHooksFromTheSharedRepositoryConfig(t *testing.T)
 	}
 	assertNotRan(t, marker, "a reference-transaction hook during cleanup", func() { git(t, dir, "branch", "control") })
 }
+
+func TestAHooksPathInTheRepositoryConfigCannotPassForTheOperators(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("HRN_TEST_HOOK_MARKER", marker)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	hooks := filepath.ToSlash(t.TempDir())
+	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte("#!/bin/sh\nprintf ran > \"$HRN_TEST_HOOK_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := initRepo(t)
+	git(t, dir, "config", "core.hooksPath", "x\nglobal\tcore.hookspath "+hooks)
+	ctx := context.Background()
+	if _, err := repoOut(ctx, dir, "branch", "one"); err != nil {
+		t.Fatal(err)
+	}
+	assertNotRan(t, marker, "a hook from the repository config", func() {
+		git(t, dir, "config", "--global", "core.hooksPath", hooks)
+		if _, err := repoOut(ctx, dir, "branch", "two"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -173,7 +173,8 @@ hrn does not fetch missing objects either; if a merge reports a missing object, 
 `git fetch` (or `git backfill`) first. Slots, the default
 (`"worktrees": "slots"`), are still made and switched with plain git (`internal/ws`), so the
 shared config's hooks and filters can run there, and its hooks when `hrn gc` removes worktrees and
-branches. Only `core.fsmonitor` is turned off for both.
+branches. When a slot or `hrn gc` contacts the remote, also in a scan that removes nothing, the programs that
+config names for it can run too (`core.sshCommand`, `remote.<name>.uploadpack`). Only `core.fsmonitor` is turned off for both.
 `hrn batch diff` runs `git diff --no-ext-diff --no-textconv --ignore-submodules=all`, so
 `diff.external`, a diff driver's command or textconv, and a submodule's config cannot make
 it run a command either. Neither command guard refuses `git config` for those keys,
