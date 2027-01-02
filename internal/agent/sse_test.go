@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"maps"
 	"runtime"
 	"strings"
@@ -212,5 +213,29 @@ func TestALineLongerThanAMegabyteStillParses(t *testing.T) {
 	}
 	if len(resp.Content) != 1 || resp.Content[0]["text"] != long {
 		t.Fatalf("content = %d block(s); want the one 3 MiB text block whole", len(resp.Content))
+	}
+}
+
+func TestParseSSEKeepsNumbersAsSent(t *testing.T) {
+	const block0 = `{"id":"toolu_1","input":{"id":9007199254740993,"size":1e400},"name":"effect","type":"tool_use"}`
+	const citation = `{"start":9007199254740993}`
+	stream := sse(append([]string{
+		messageStart("msg_1"),
+		`{"type":"content_block_start","index":0,"content_block":` + block0 + `}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":1,"delta":{"type":"citations_delta","citation":` + citation + `}}`,
+		`{"type":"content_block_stop","index":1}`,
+	}, messageEnd("tool_use")...))
+	resp, _, err := parseSSE(strings.NewReader(stream), func(string, string) {}, func(block) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(resp.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[` + block0 + `,{"citations":[` + citation + `],"text":"","type":"text"}]`; string(got) != want {
+		t.Errorf("content = %s\nwant %s", got, want)
 	}
 }

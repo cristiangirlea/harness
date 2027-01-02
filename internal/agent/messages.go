@@ -297,7 +297,7 @@ func parseSSE(r io.Reader, onDelta func(kind, text string), onBlock func(block))
 				return fmt.Errorf("content block %d started out of order", ev.Index)
 			}
 			var b block
-			if err := json.Unmarshal(ev.ContentBlock, &b); err != nil {
+			if err := kernel.UnmarshalExact(ev.ContentBlock, &b); err != nil {
 				return err
 			}
 			if b == nil { // "content_block":null decodes without an error
@@ -326,7 +326,7 @@ func parseSSE(r io.Reader, onDelta func(kind, text string), onBlock func(block))
 				partial[ev.Index].WriteString(ev.Delta.PartialJSON)
 			case "citations_delta":
 				var cit any
-				if json.Unmarshal(ev.Delta.Citation, &cit) == nil {
+				if kernel.UnmarshalExact(ev.Delta.Citation, &cit) == nil {
 					list, _ := b["citations"].([]any)
 					b["citations"] = append(list, cit)
 				}

@@ -658,6 +658,35 @@ func TestDurableRestoredResponseUsesTheOriginalCostBudget(t *testing.T) {
 	}
 }
 
+func TestDurableResumeKeepsNumbersAsSent(t *testing.T) {
+	const input = `{"id":9007199254740993,"size":1e400}`
+	for _, boundary := range []string{"model_response", "turn_complete"} {
+		t.Run(boundary, func(t *testing.T) {
+			store := &checkpointStore{failBoundary: boundary, commitThenFail: true}
+			backend, task, fake, _ := durableFixture(t, store)
+			fake.turns[0] = toolTurn("effect-1", "effect", input)
+			var received []string
+			backend.Tools[0].Run = func(_ context.Context, _ *tools.Workspace, in json.RawMessage) (string, error) {
+				received = append(received, string(in))
+				return "changed", nil
+			}
+			if first := Run(context.Background(), backend, task, func(Event) {}); !first.RecoveryRequired || store.latest == nil {
+				t.Fatalf("%s was not checkpointed: %+v", boundary, first)
+			}
+			task.Durable.Resume, store.failBoundary = store.latest, ""
+			if second := Run(context.Background(), backend, task, func(Event) {}); second.Status != StatusOK {
+				t.Fatalf("resumed run = %+v", second)
+			}
+			if len(received) != 1 || received[0] != input {
+				t.Errorf("tool received %q, want one call with %s", received, input)
+			}
+			if body := string(fake.bodies[len(fake.bodies)-1]); !strings.Contains(body, `"input":`+input) {
+				t.Errorf("history sent after the resume changed the input: %s", body)
+			}
+		})
+	}
+}
+
 func TestDurablePauseTurnPersistsTheNextTurnBeforeContinuing(t *testing.T) {
 	store := &checkpointStore{failBoundary: "turn_complete", commitThenFail: true}
 	backend, task, fake, _ := durableFixture(t, store)
