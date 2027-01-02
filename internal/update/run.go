@@ -64,6 +64,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	// Leave unrelated programs named hrn untouched and uncounted.
 	versions := map[string]Version{}
 	var hrn, strangers []string
+	failed := 0
 	for _, t := range targets {
 		v, err := o.Version(ctx, t)
 		if err != nil {
@@ -71,6 +72,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 				strangers = append(strangers, t)
 			} else {
 				fmt.Fprintf(out, "%s  version failed: %v\n", t, err)
+				failed++
 			}
 			continue
 		}
@@ -78,6 +80,9 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		hrn = append(hrn, t)
 	}
 	if len(hrn) == 0 {
+		if failed > 0 {
+			return 2, errors.New("no hrn copy could be asked for its version")
+		}
 		return 2, errors.New("no hrn binary found to update")
 	}
 
@@ -105,7 +110,6 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 		watches, mcps = WatchesOf(procs, hrn), MCPServersOf(procs, hrn)
 	}
 
-	failed := 0
 	done, current, newer := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	if o.Rollback {
 		for _, t := range hrn {
@@ -160,7 +164,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 						fmt.Fprintf(out, "  %s is newer than the release, left alone\n", t)
 					}
 				}
-				return 0, nil
+				return exitCode(failed), nil
 			}
 		}
 		fmt.Fprintln(out, "targets:")
@@ -245,10 +249,11 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 	if o.DryRun {
 		fmt.Fprintln(out, "dry run: nothing changed")
 	}
-	if failed > 0 {
-		return 1, nil
-	}
-	return 0, nil
+	return exitCode(failed), nil
+}
+
+func exitCode(failed int) int {
+	return min(failed, 1)
 }
 
 func (o *Options) candidate(ctx context.Context, out io.Writer) (path string, v Version, cleanup func(), err error) {
