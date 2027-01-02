@@ -297,6 +297,12 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02: #1021, `call_id` is the backend's own ID and not unique within a run, since an output repair
+  starts the backend again: a result belongs to the latest call with its ID (PR #1214).
+- 2027-01-02: #816, the index list comes from the purpose card's pass; a row is built when its run is first
+  listed and is the same for every viewer, while who may read it is decided on each refresh (PR #1215).
+- 2027-01-02: #841, the Markdown builder keeps what the search counts as identifier-shaped, minus one
+  character alone or repeated; the labelled corpus is rebuilt and its numbers did not move (PR #1216).
 - 2027-01-02: #1193, a copy that prints nothing for `version` within 20 seconds counts as failed; one that
   prints anything else is another program and is left out (PR #1210).
 - 2027-01-02: #1188, `Result.WholeUsage` says which endings have whole counters without metadata, for the

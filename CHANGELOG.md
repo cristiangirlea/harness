@@ -23,6 +23,9 @@ All notable changes to this project are documented in this file. The format foll
 - `hrn update --restart-mcp` also restarts a shared `hrn mcp --http` server on the new build. It waits for
   the server's running calls to end, up to 30 minutes or `--mcp-wait`, and cuts none off. A server of
   v0.4.0 or earlier has to be restarted by hand once ([commands](docs/commands.md#hrn-update)).
+- A tool call and its result carry the same `call_id` in the [exec protocol](docs/exec-protocol.md#event-hrn),
+  `hrn show` data and the run record, on claude, codex and api, so a program can match results to calls
+  that overlap.
 
 ### Changed
 
@@ -93,6 +96,11 @@ All notable changes to this project are documented in this file. The format foll
 - An agy run that timed out, was canceled or failed before its result no longer reports the tokens of its
   finished steps as the whole run; its usage is `missing`. The same goes for the sum of a run and an
   answer repair that was cut off, cost included ([run records](docs/run-records.md)).
+- The index of `hrn watch` reads a finished run's record once and no longer on every refresh. For a viewer
+  who may read only a few runs it used to read every record each time ([watch](docs/watch.md)).
+- `hrn knowledge markdown` no longer stores plain words such as `error`, or a lone dash or digit, as
+  identifiers. They used up an entry's 32 places, and a dash in a question could bring up unrelated
+  entries ([commands](docs/commands.md)).
 - `hrn a2a serve` reports a run that ended `invalid_output` as failed instead of answering HTTP 500
   ([commands](docs/commands.md)).
 
