@@ -297,6 +297,9 @@ Things kept but not active (2026-10-16). Each says what would bring it back.
   a maintainer approves the plan usage for that run.
 
 ## Decisions log
+- 2027-01-02 (#1002, PR #1219) — Each ledger append holds an OS lock from the key check through
+  the write. A fold shares 250 ms of lock wait across events and badges so a retry can add
+  missing badges without repeating events.
 - 2027-01-02: #1021, `call_id` is the backend's own ID and not unique within a run, since an output repair
   starts the backend again: a result belongs to the latest call with its ID (PR #1214).
 - 2027-01-02: #816, the index list comes from the purpose card's pass; a row is built when its run is first
