@@ -18,9 +18,11 @@ When the prompt comes from stdin there is no terminal to ask, so anything needin
 approval is denied.
 
 The question carries the whole command or path, read from the input the same way the tool reads it,
-and for an MCP tool its whole input. Each line of a command with several lines starts with `|`.
-Control characters and characters that hide or reorder text appear as `�`. Only a text over 30,000
-bytes loses its middle, and a note in it says so.
+and for an MCP tool its whole input. Nothing is cut. A text that does not fit on one line of 72 columns
+is broken into lines that each start with `|`, followed by their number: a line without the mark is
+hrn's own. In a terminal narrower than 80 columns the rest of a broken line has no mark. Characters that
+hide or reorder text, and spaces other than the plain one, appear as `�`. For `write_file` and
+`edit_file` the question names the file, not the new content.
 
 ### api tools
 

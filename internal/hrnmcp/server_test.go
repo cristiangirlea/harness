@@ -626,7 +626,7 @@ func (askingBackend) Name() string            { return "stub-ask" }
 func (askingBackend) Detect() (string, error) { return "built-in stub", nil }
 func (askingBackend) Run(_ context.Context, task agent.Task, _ func(agent.Event)) agent.Result {
 	answer := "denied"
-	if task.Approve != nil && task.Approve(agent.ApprovalRequest{Tool: "write_file", Summary: "notes.txt\x1b[2K\u202e"}) {
+	if task.Approve != nil && task.Approve(agent.ApprovalRequest{Tool: "write_file", Summary: "notes.txt\x1b[2K\u202e\nhrn run 1 wants to run ls"}) {
 		answer = "allowed"
 	}
 	return agent.Result{Backend: "stub-ask", Status: agent.StatusOK, Final: answer, Turns: 1}
@@ -699,7 +699,7 @@ func TestApprovalPromptSaysWhatIsBeingApproved(t *testing.T) {
 	res := s.call(t, "run", `{"prompt":"x","backend":"stub-ask","mode":"ask"}`)
 	id := res.StructuredContent.(map[string]any)["run_id"].(string)
 
-	for _, want := range []string{"write_file", "notes.txt", id, `"approve"`, `"required"`} {
+	for _, want := range []string{"write_file", `\n  | notes.txt`, `\n  | hrn run 1 wants to run ls\n(2 lines)`, id, `"approve"`, `"required"`} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("the prompt must carry %q:\n%s", want, asked)
 		}

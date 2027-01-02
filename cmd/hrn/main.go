@@ -1650,11 +1650,11 @@ func statuses(h map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// approvalPrompt shows the whole command; the mark before each of several lines tells them from hrn's own.
+// approvalPrompt ends a long question with its length, as its start may have scrolled off the screen.
 func approvalPrompt(req agent.ApprovalRequest) string {
-	text := tools.ApprovalText(req.Summary)
-	if strings.Contains(text, "\n") {
-		text = "\n  | " + strings.ReplaceAll(text, "\n", "\n  | ") + "\n"
+	text, rows := tools.ApprovalText(req.Summary)
+	if rows == 1 {
+		return fmt.Sprintf("\n\x1b[33mallow %s?\x1b[0m %s [y/N] ", req.Tool, text)
 	}
-	return fmt.Sprintf("\n\x1b[33mallow %s?\x1b[0m %s [y/N] ", req.Tool, text)
+	return fmt.Sprintf("\n\x1b[33mallow %s?\x1b[0m%s\n\x1b[33mallow all %d lines above?\x1b[0m [y/N] ", req.Tool, text, rows)
 }

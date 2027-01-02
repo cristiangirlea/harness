@@ -188,21 +188,57 @@ func TestAnMCPApprovalShowsTheWholeInput(t *testing.T) {
 	}
 }
 
-func TestApprovalTextHidesNothing(t *testing.T) {
+func TestAnMCPApprovalIsReadable(t *testing.T) {
+	put := FromMCP("s", &fakeCaller{tools: []mcp.ToolInfo{{Name: "put", InputSchema: json.RawMessage(`{}`)}}})[0]
+	if got, want := put.ApprovalSummary(json.RawMessage(`{"command":"make 2\u003e\u00261 \u0026\u0026 ./run"}`)), `{"command":"make 2>&1 && ./run"}`; got != want {
+		t.Errorf("asked about %s, want %s", got, want)
+	}
+}
+
+func TestVisibleLeavesNothingHidden(t *testing.T) {
 	for in, want := range map[string]string{
 		"ls\r\n\tpwd\n":               "ls\n\tpwd\n",
 		"rm x\rls":                    "rm x\uFFFDls",
 		"rm x\x1b[2K\x08\x7f\u009b1A": "rm x\uFFFD[2K\uFFFD\uFFFD\uFFFD1A",
 		"a\u202eb\u2066c\u200bd":      "a\uFFFDb\uFFFDc\uFFFDd",
 		"a\u2028b\u2029c":             "a\uFFFDb\uFFFDc",
+		"a\u00a0b\u3000c\u2800d":      "a\uFFFDb\uFFFDc\uFFFDd",
+		"\u3164\u115f\uffa0\u034f":    "\uFFFD\uFFFD\uFFFD\uFFFD",
+		"\u180b\ufe0f\U000e0100":      "\uFFFD\uFFFD\uFFFD",
 		"écho 日本 🙂":                   "écho 日本 🙂",
 	} {
-		if got := ApprovalText(in); got != want {
-			t.Errorf("ApprovalText(%q) = %q, want %q", in, got, want)
+		if got := Visible(in); got != want {
+			t.Errorf("Visible(%q) = %q, want %q", in, got, want)
 		}
 	}
-	long := "start" + strings.Repeat("x", 2*maxOutput) + "end"
-	if got := ApprovalText(long); !strings.HasPrefix(got, "start") || !strings.HasSuffix(got, "end") || got == long {
-		t.Errorf("a very long command must keep its head and tail: %d bytes", len(got))
+}
+
+func TestApprovalTextMarksEveryRowOfALongText(t *testing.T) {
+	if text, rows := ApprovalText(strings.Repeat("x", approvalColumns)); rows != 1 || text != strings.Repeat("x", approvalColumns) {
+		t.Errorf("a text that fits = %q, %d rows", text, rows)
+	}
+	for _, in := range []string{
+		"rm -r build #" + strings.Repeat(" ", 2000) + "allow run_command? ls",
+		"rm -r build\n" + strings.Repeat("\n", 50) + "allow run_command? ls",
+		"rm -r build #" + strings.Repeat("\t", 200) + "ls",
+		strings.Repeat("日", 200),
+		strings.Repeat("x", 3*maxOutput),
+	} {
+		text, rows := ApprovalText(in)
+		lines := strings.Split(text, "\n")
+		if lines[0] != "" || len(lines) != rows+1 {
+			t.Fatalf("%.20q: %d rows reported, %d shown", in, rows, len(lines)-1)
+		}
+		var whole strings.Builder
+		for _, line := range lines[1:] {
+			rest, marked := strings.CutPrefix(line, "  | ")
+			if columns := len([]rune(rest)) + strings.Count(rest, "日") + 7*strings.Count(rest, "\t"); !marked || columns > approvalColumns {
+				t.Fatalf("%.20q: row %q has no mark or is too long", in, line)
+			}
+			whole.WriteString(rest)
+		}
+		if whole.String() != strings.ReplaceAll(in, "\n", "") {
+			t.Errorf("%.20q: text was lost", in)
+		}
 	}
 }

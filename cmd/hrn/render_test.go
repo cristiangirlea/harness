@@ -151,11 +151,17 @@ func TestTheApprovalPromptShowsTheWholeCommand(t *testing.T) {
 	if got, want := ask("ls"), "\n\x1b[33mallow run_command?\x1b[0m ls [y/N] "; got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}
-	if got := ask(strings.Repeat("x", 400) + "; rm -r build"); !strings.Contains(got, "; rm -r build") {
-		t.Errorf("the end of a long command is missing: %q", got)
+	got := ask("rm -r build #" + strings.Repeat(" ", 2000) + "\x1b[33mallow run_command?\x1b[0m ls")
+	lines := strings.Split(strings.TrimPrefix(got, "\n"), "\n")
+	if last := lines[len(lines)-1]; last != "\x1b[33mallow all 29 lines above?\x1b[0m [y/N] " {
+		t.Errorf("the question ends %q", last)
 	}
-	got := ask("echo hi # note\nrm -r build\n\x1b[2A")
-	if want := " \n  | echo hi # note\n  | rm -r build\n  | \uFFFD[2A\n [y/N] "; !strings.HasSuffix(got, want) {
-		t.Errorf("prompt = %q, want it to end %q", got, want)
+	if lines[1] != "  | rm -r build #"+strings.Repeat(" ", 59) {
+		t.Errorf("the command starts %q", lines[1])
+	}
+	for _, line := range lines[1 : len(lines)-1] {
+		if !strings.HasPrefix(line, "  | ") || strings.Contains(line, "\x1b") {
+			t.Errorf("%q could pass for hrn's own words", line)
+		}
 	}
 }
