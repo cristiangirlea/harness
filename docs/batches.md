@@ -189,6 +189,12 @@ removed and the task fails as below.
 If the files cannot be removed the agent is not started, and if they cannot be put back
 nothing is committed and no gate or retry runs: either way the task fails with an error
 that starts `hide:` and its worktree is kept. A task's `hide` replaces the spec's.
+While the agent runs, the hidden paths are marked `skip-worktree` in the worktree's index.
+`git status`, which some CLIs show their agent at the start, then does not name them, and an
+agent that commits everything does not commit them as deleted. hrn clears the marks when it puts
+the files back. If hrn itself is killed in between, the files stay missing and `git status` does
+not say so. `git read-tree HEAD` in that worktree makes it list them as deleted again (it also
+unstages what was staged), and `git checkout -- PATH` brings a file back.
 Hiding is not a sandbox: the files stay in git's object store, so an agent that may run
 git can still read them with `git show`. Tell the agent not to run git, or use a mode
 that does not allow it.

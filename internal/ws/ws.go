@@ -680,7 +680,34 @@ func changes(ctx context.Context, dir string) ([]string, error) {
 			lines = append(lines, strings.TrimSpace(l))
 		}
 	}
-	return lines, nil
+	gone, err := flaggedGone(ctx, dir)
+	return append(lines, gone...), err
+}
+
+// flaggedGone names missing files that git status leaves out and a switch would not bring back,
+// as a batch that was killed while it hid files from its agent leaves them.
+func flaggedGone(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitStdout(ctx, dir, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	for _, entry := range strings.Split(out, "\x00") {
+		if len(entry) < 3 || entry[0] != 'S' && entry[0] != 's' {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(entry[2:]))); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, entry[2:]+" (missing, marked skip-worktree)")
+		}
+	}
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	// A sparse checkout leaves files out on purpose, and a switch there brings back the others.
+	if sparse, err := gitOut(ctx, dir, "config", "--type=bool", "--get", "core.sparseCheckout"); err == nil && sparse == "true" {
+		return nil, nil
+	}
+	return gone, nil
 }
 
 func firstFew(lines []string) string {

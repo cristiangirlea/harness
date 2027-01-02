@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -54,6 +55,22 @@ func peekStub(name string) stub {
 			}
 		case "fail":
 			return agent.Result{Backend: name, Status: agent.StatusError, Error: "model exploded", Turns: 1}
+		case "status":
+			out, err := exec.Command("git", "-C", task.Dir, "status", "--porcelain").CombinedOutput()
+			if err != nil {
+				return failed(err)
+			}
+			return agent.Result{Backend: name, Status: agent.StatusOK, Final: string(out), Turns: 1}
+		case "commit-all":
+			for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "own"}} {
+				if err := gitIn(task.Dir, args...); err != nil {
+					return failed(err)
+				}
+			}
+		case "untrack":
+			if err := gitIn(task.Dir, "update-index", "--force-remove", "pkg/a_test.go"); err != nil {
+				return failed(err)
+			}
 		case "limit":
 			return agent.Result{Backend: name, Status: agent.StatusLimited, Error: "You've hit your usage limit.", LimitResets: time.Now().Add(time.Hour)}
 		}
@@ -87,6 +104,61 @@ func TestHiddenFilesAreGoneForTheAgentAndBackForTheGates(t *testing.T) {
 	}
 	if s := eventTexts(events, "info"); !strings.Contains(s, "hid 2 files from the agent") {
 		t.Errorf("info events = %q", s)
+	}
+}
+
+func TestGitStatusDoesNotNameTheHiddenFilesWhileTheAgentRuns(t *testing.T) {
+	const noFlagsLeft = `test -z "$(git ls-files -v | grep -v '^H ')"`
+	for _, mode := range []string{WorktreesFresh, WorktreesSlots} {
+		t.Run(mode, func(t *testing.T) {
+			dir := protectedRepo(t)
+			res, _ := run(t, Spec{Dir: dir, Backend: "wb-hidden", Worktrees: mode, Hide: []string{"**/*_test.go", "scripts/**"},
+				Gate: []string{filesAreBack, noFlagsLeft, "exit 1"}, Retry: []string{"wb-hidden"}, Tasks: []Task{{ID: "t", Prompt: "status"}}})
+			tr := res.Tasks[0]
+			if len(tr.Attempts) != 2 {
+				t.Fatalf("task: %+v", tr)
+			}
+			for i, att := range tr.Attempts {
+				if s := att.Result.Final; strings.Contains(s, "a_test.go") || strings.Contains(s, "check.sh") || i == 0 && !strings.Contains(s, "seen-by-wb-hidden.txt") {
+					t.Errorf("attempt %d: git status showed %q, want the agent's own file only", i+1, s)
+				}
+				if len(att.Gates) != 3 || att.Gates[0].ExitCode != 0 || att.Gates[1].ExitCode != 0 {
+					t.Errorf("attempt %d: files or index flags were not put back for the gates: %+v", i+1, att.Gates)
+				}
+			}
+		})
+	}
+}
+
+func TestAnAgentThatCommitsEverythingDoesNotCommitTheHidingAsDeletions(t *testing.T) {
+	for _, how := range []string{"commit-all", "untrack"} {
+		t.Run(how, func(t *testing.T) {
+			dir := protectedRepo(t)
+			res, _ := run(t, Spec{Dir: dir, Backend: "wb-hidden", Worktrees: WorktreesFresh, Hide: []string{"**/*_test.go", "scripts/**"},
+				Gate: []string{filesAreBack}, Tasks: []Task{{ID: "t", Prompt: how}}})
+			tr := res.Tasks[0]
+			if tr.Status != StatusPass {
+				t.Fatalf("task: %+v", tr)
+			}
+			if out := git(t, dir, "log", "--name-status", "--format=", res.Base+".."+tr.Branch); strings.TrimSpace(out) != "A\tseen-by-wb-hidden.txt" {
+				t.Fatalf("the task's commits touch the hidden files: %q", out)
+			}
+		})
+	}
+}
+
+func TestHidingLeavesTheIndexFlagsOfOtherFilesAlone(t *testing.T) {
+	dir := protectedRepo(t)
+	git(t, dir, "update-index", "--skip-worktree", "pkg/a_test.go")
+	h, err := hideFiles(t.Context(), dir, "HEAD", []string{"**/*_test.go", "scripts/**"})
+	if err != nil || h.count() != 2 {
+		t.Fatalf("hidden %d, %v", h.count(), err)
+	}
+	if err := h.restore(); err != nil {
+		t.Fatal(err)
+	}
+	if out := git(t, dir, "ls-files", "-v", "pkg", "scripts"); strings.TrimSpace(out) != "S pkg/a_test.go\nH scripts/check.sh" {
+		t.Fatalf("index flags after the restore: %q", out)
 	}
 }
 
@@ -253,6 +325,9 @@ func TestWhenTheHiddenFilesCannotGoBackNothingIsCommittedGatedOrRetried(t *testi
 	}
 	if out := git(t, dir, "rev-parse", tr.Branch); strings.TrimSpace(out) != res.Base {
 		t.Fatalf("the branch moved off the base: %s", out)
+	}
+	if out := git(t, tr.Worktree, "status", "--porcelain"); !strings.Contains(out, "D pkg/a_test.go") {
+		t.Fatalf("git status hides the missing file from the person: %q", out)
 	}
 }
 
