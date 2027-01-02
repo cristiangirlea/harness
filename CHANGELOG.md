@@ -63,6 +63,20 @@ All notable changes to this project are documented in this file. The format foll
   made the whole result fail. Numbers in text answers were never changed.
 - The approval prompt, the run display and the watch page show the numbers in a tool call's arguments
   as they were sent. An id above 2^53 could be shown one off from the id the tool received.
+- A resumed or continued api run keeps large numbers in saved tool calls as the model sent them. A
+  tool could be called with an id one off, and a number such as `1e400` stopped the run.
+- `git status` no longer lists a batch task's `hide` files as deleted while its agent runs, so an agent
+  does not learn their names from it. If hrn is killed meanwhile, `hrn batch rm` refuses the worktree
+  and says how to clear the marks that hide them ([batches](docs/batches.md)).
+- `hrn retrieval compare` counts runs that report their tokens without usage details, as claude runs
+  do. Such pairs were never comparable. Runs that were cut off stay out
+  ([retrieval pilot](docs/retrieval-pilot.md)).
+- `hrn knowledge markdown` leaves out identifiers that the knowledge import refuses, such as `.env`,
+  and names on stderr every entry the import would refuse. They used to come up one per import try
+  ([commands](docs/commands.md)).
+- On Windows `hrn update` and its rollback no longer give up when another program, such as a scanner,
+  has `hrn.exe` open for a moment: a refused rename is tried again for up to three seconds
+  ([commands](docs/commands.md#hrn-update)).
 
 ## [0.4.0] - 2026-12-22
 
