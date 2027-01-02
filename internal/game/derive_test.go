@@ -749,10 +749,6 @@ func TestFoldSharesTheLockWaitBetweenEventsAndBadges(t *testing.T) {
 		rec.Done, rec.Task.Timeout = true, agent.Duration(time.Minute)
 		records.Runs = append(records.Runs, rec)
 	}
-	events, err := Derive(records)
-	if err != nil {
-		t.Fatal(err)
-	}
 	synctest.Test(t, func(t *testing.T) {
 		hold := func() func() {
 			unlock, ok, err := ws.TryLock(ledgerPath() + ".lock")
@@ -762,22 +758,22 @@ func TestFoldSharesTheLockWaitBetweenEventsAndBadges(t *testing.T) {
 			return unlock
 		}
 		start := time.Now()
-		remaining := ledgerLockWait
 		time.AfterFunc(200*time.Millisecond, hold())
-		if n, err := appendWithBudget(events, &remaining); n != 20 || err != nil {
-			t.Fatalf("source events: added %d, err %v", n, err)
-		}
-		time.Sleep(time.Second) // Computing the badges must not spend the lock wait.
-		unlock := hold()
-		defer unlock()
-		badge := Event{Key: "badge:budget-keeper", Kind: kindBadge, Track: TrackBadge}
-		if n, err := appendWithBudget([]Event{badge}, &remaining); n != 0 || err == nil || !strings.Contains(err.Error(), "waited") {
-			t.Fatalf("badge: added %d, err %v, want a lock timeout", n, err)
+		err := fold(records, func() ([]Event, int, error) {
+			time.Sleep(time.Second) // Reading the ledger must not spend the lock wait.
+			t.Cleanup(hold())
+			return Load()
+		})
+		if err == nil || !strings.Contains(err.Error(), "waited") {
+			t.Fatalf("badge: got %v, want a lock timeout", err)
 		}
 		if waited := time.Since(start) - time.Second; waited != 250*time.Millisecond {
 			t.Fatalf("the two appends waited %s, want 250ms total", waited)
 		}
 	})
+	if data := ledgerBytes(t); bytes.Count(data, []byte("\n")) != 20 || bytes.Contains(data, []byte("badge:")) {
+		t.Fatal("expected only the 20 source events before retry")
+	}
 	if err := Fold(records); err != nil {
 		t.Fatal(err)
 	}

@@ -450,6 +450,10 @@ func scriptRuns(fields []string, i int) bool {
 
 // Fold appends what r derives, then the badges the ledger has earned by then.
 func Fold(r Records) error {
+	return fold(r, Load)
+}
+
+func fold(r Records, loadForBadges func() ([]Event, int, error)) error {
 	events, err := Derive(r)
 	if err != nil {
 		return err
@@ -458,7 +462,7 @@ func Fold(r Records) error {
 	if _, err := appendWithBudget(events, &remaining); err != nil {
 		return err
 	}
-	events, _, err = Load()
+	events, _, err = loadForBadges()
 	if err != nil {
 		return err
 	}
