@@ -24,14 +24,11 @@ func str(v string) map[string]any {
 }
 func num(v string) map[string]any { return map[string]any{"type": "integer", "description": v} }
 
-func summaryOf(field string) func(json.RawMessage) string {
-	return func(in json.RawMessage) string {
-		var m map[string]any
-		_ = json.Unmarshal(in, &m)
-		if v, ok := m[field].(string); ok {
-			return v
-		}
-		return ""
+// summaryOf reads the input as Run does, so what a person approves is what runs.
+func summaryOf[T any](pick func(T) string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		args, _ := decode[T](raw)
+		return pick(args)
 	}
 }
 
@@ -51,7 +48,7 @@ func readFile() Tool {
 		},
 		Required: []string{"path"},
 		Effect:   EffectRead,
-		Summary:  summaryOf("path"),
+		Summary:  summaryOf(func(a in) string { return a.Path }),
 		Refuse:   refuseSecretFile,
 		Run: func(ctx context.Context, ws *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)
@@ -154,7 +151,7 @@ func writeFile() Tool {
 		},
 		Required: []string{"path", "content"},
 		Effect:   EffectWrite,
-		Summary:  summaryOf("path"),
+		Summary:  summaryOf(func(a in) string { return a.Path }),
 		Refuse:   refuseSecretFile,
 		Run: func(ctx context.Context, ws *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)
@@ -209,7 +206,7 @@ func editFile() Tool {
 		},
 		Required: []string{"path", "old_string", "new_string"},
 		Effect:   EffectWrite,
-		Summary:  summaryOf("path"),
+		Summary:  summaryOf(func(a in) string { return a.Path }),
 		Refuse:   refuseSecretFile,
 		Run: func(ctx context.Context, ws *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)
@@ -300,7 +297,7 @@ func listFiles() Tool {
 			"path":    str("Search directory (default workspace root)."),
 		},
 		Effect:  EffectRead,
-		Summary: summaryOf("pattern"),
+		Summary: summaryOf(func(a in) string { return a.Pattern }),
 		Run: func(ctx context.Context, ws *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)
 			if err != nil {
@@ -358,7 +355,7 @@ func grep() Tool {
 		},
 		Required: []string{"pattern"},
 		Effect:   EffectRead,
-		Summary:  summaryOf("pattern"),
+		Summary:  summaryOf(func(a in) string { return a.Pattern }),
 		Refuse:   refuseSecretFile,
 		Run: func(ctx context.Context, ws *Workspace, raw json.RawMessage) (string, error) {
 			args, err := decode[in](raw)

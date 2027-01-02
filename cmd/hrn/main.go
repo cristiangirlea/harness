@@ -549,7 +549,7 @@ func cmdRunContext(parent context.Context, args []string) (int, error) {
 	stdin := bufio.NewReader(os.Stdin)
 	if !promptFromStdin && isTerminal(os.Stdin) {
 		task.Approve = func(req agent.ApprovalRequest) bool {
-			fmt.Fprintf(os.Stderr, "\n\x1b[33mallow %s?\x1b[0m %s [y/N] ", req.Tool, tools.OneLine(req.Summary, 300))
+			fmt.Fprint(os.Stderr, approvalPrompt(req))
 			line, _ := stdin.ReadString('\n')
 			return strings.EqualFold(strings.TrimSpace(line), "y")
 		}
@@ -1648,4 +1648,18 @@ func statuses(h map[string]int) string {
 		parts = append(parts, fmt.Sprintf("%s %d", k, h[k]))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// approvalPrompt ends a long question with its length, as its start may have scrolled off the screen.
+func approvalPrompt(req agent.ApprovalRequest) string {
+	question := "allow " + req.Tool + "?"
+	text, rows := tools.ApprovalText(req.Summary, len(question+"  [y/N] "))
+	if !strings.HasPrefix(text, "\n") {
+		return fmt.Sprintf("\n\x1b[33m%s\x1b[0m %s [y/N] ", question, text)
+	}
+	above := "the line above"
+	if rows > 1 {
+		above = fmt.Sprintf("all %d lines above", rows)
+	}
+	return fmt.Sprintf("\n\x1b[33m%s\x1b[0m%s\n\x1b[33mallow %s?\x1b[0m [y/N] ", question, text, above)
 }

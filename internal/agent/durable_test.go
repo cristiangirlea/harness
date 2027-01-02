@@ -10,10 +10,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cristiangirlea/harness/internal/mcp"
 	"github.com/cristiangirlea/harness/internal/tools"
 )
 
@@ -778,4 +780,37 @@ func TestDurableTaskDigestIsPinned(t *testing.T) {
 	if got := durable.checkpoint.TaskDigest; got != want {
 		t.Fatalf("task identity digest changed; stored checkpoints would stop matching: got %s want %s", got, want)
 	}
+}
+
+func TestAPersonIsAskedAboutTheCommandThatRuns(t *testing.T) {
+	for name, durable := range map[string]bool{"local": false, "durable": true} {
+		t.Run(name, func(t *testing.T) {
+			backend, task, fake, _ := durableFixture(t, &checkpointStore{})
+			backend.Tools = append(NewAPIBackend().Tools, tools.FromMCP("s", putServer{})...)
+			fake.turns = [][]string{toolTurn("write-1", "write_file", `{"PATH":"real.txt","content":"x"}`),
+				toolTurn("put-1", "mcp__s__put", `{"path":"safe.txt","remove":"all"}`), textTurn("done")}
+			if !durable {
+				task.Durable = nil
+			}
+			task.Mode = ModeAsk
+			var asked []ApprovalRequest
+			task.Approve = func(req ApprovalRequest) bool { asked = append(asked, req); return false }
+			Run(context.Background(), backend, task, func(Event) {})
+			want := []ApprovalRequest{{Tool: "write_file", Summary: "real.txt"}, {Tool: "mcp__s__put", Summary: `{"path":"safe.txt","remove":"all"}`}}
+			if !slices.Equal(asked, want) {
+				t.Errorf("asked about %+v, want %+v", asked, want)
+			}
+		})
+	}
+}
+
+// putServer is an MCP server with one tool that writes.
+type putServer struct{}
+
+func (putServer) Tools() []mcp.ToolInfo {
+	return []mcp.ToolInfo{{Name: "put", InputSchema: json.RawMessage(`{}`)}}
+}
+
+func (putServer) CallTool(context.Context, string, json.RawMessage) (mcp.CallResult, error) {
+	return mcp.CallResult{}, errors.New("called without approval")
 }

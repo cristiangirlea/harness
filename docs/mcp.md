@@ -177,7 +177,8 @@ commands.
 There is no terminal behind the server, so `ask` mode asks the host instead: each write
 or command goes back to the person through MCP elicitation, one question at a time, and
 a run waits up to five minutes for each answer. The prompt names the run and carries the
-whole command or path being approved, because a truncated one can hide the part that
+whole command, path or MCP input being approved
+(see [Permission modes](permissions.md#permission-modes)), because a truncated one can hide the part that
 matters, and the decision goes back to the host as progress. Anything other than a clear
 yes is a no, including a declined prompt, a cancelled one, an error, or a host that does
 not support elicitation at all. Two runs in ask mode at the same time ask independently,

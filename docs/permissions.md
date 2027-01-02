@@ -17,6 +17,13 @@ filesystem sandbox; see [agy's mappings](backends.md#backends).
 When the prompt comes from stdin there is no terminal to ask, so anything needing
 approval is denied.
 
+The question carries the whole command or path, read from the input the same way the tool reads it,
+and for an MCP tool its whole input. Nothing is cut. A text that does not fit beside hrn's own words on a line
+of 80 columns is broken into lines that each start with `|`, followed by their number: a line without the mark is
+hrn's own. In a terminal narrower than 80 columns the rest of a broken line has no mark. Characters that
+hide or reorder text, and spaces other than the plain one, appear as `�`. For `write_file` and
+`edit_file` the question names the file, not the new content.
+
 ### api tools
 
 `read_file`, `list_files` (glob with `**`), `grep` (RE2), `write_file`, `edit_file`
