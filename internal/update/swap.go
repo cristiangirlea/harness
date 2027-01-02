@@ -90,7 +90,11 @@ func alone(ctx context.Context, target string, old Version, version VersionFunc)
 	lock := filepath.Join(filepath.Dir(target), lockName)
 	for deadline := time.Now().Add(lockWait); ; {
 		var ok bool
-		if unlock, ok, err = ws.TryLock(lock); err != nil {
+		err = whileInUse(func() (err error) {
+			unlock, ok, err = ws.TryLock(lock)
+			return err
+		})
+		if err != nil {
 			return nil, fmt.Errorf("lock the folder: %w", err)
 		}
 		if ok {
@@ -105,6 +109,8 @@ func alone(ctx context.Context, target string, old Version, version VersionFunc)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	// After an update by root the folder's owner must still be able to lock it, whatever root's umask.
+	_ = os.Chmod(lock, 0o644)
 	now, err := version(ctx, target)
 	if err == nil && now.Line != old.Line {
 		err = fmt.Errorf("another update changed it to %q meanwhile; nothing changed, run the command again", now.Line)
@@ -130,9 +136,6 @@ func rolledBackName(target string, cur Version, now time.Time) string {
 // Swap installs and verifies candidate, restoring on failure and returning its backup path on success.
 // Windows allows renaming running binaries, but forbids overwriting them.
 func Swap(ctx context.Context, target, candidate string, old, want Version, now time.Time, version VersionFunc) (string, error) {
-	if _, err := os.Stat(target); err != nil {
-		return "", err
-	}
 	unlock, err := alone(ctx, target, old, version)
 	if err != nil {
 		return "", err

@@ -316,8 +316,35 @@ func TestAnUpdateWaitsForAnotherInTheSameFolder(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	time.AfterFunc(200*time.Millisecond, unlock)
+	// The other run has moved the binary aside and not yet put the new one in place.
+	aside := target + ".aside"
+	if err := os.Rename(target, aside); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() {
+		defer unlock()
+		if err := os.Rename(aside, target); err != nil {
+			t.Error(err)
+		}
+	})
 	if _, err := Swap(context.Background(), target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version); err != nil {
 		t.Errorf("swap: %v", err)
+	}
+}
+
+func TestAnUpdateLeavesALockFileOthersCanOpen(t *testing.T) {
+	if isWindows() {
+		t.Skip("no file modes")
+	}
+	target, candidate, version := installation(t)
+	lock := filepath.Join(filepath.Dir(target), lockName)
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Swap(context.Background(), target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(lock); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("lock file %v, %v; want mode 0644", info, err)
 	}
 }

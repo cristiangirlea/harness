@@ -40,7 +40,12 @@ func hold(t *testing.T, name string, d time.Duration) {
 func TestSwapAndRollbackOutlastAFileThatIsBrieflyHeld(t *testing.T) {
 	target, candidate, version := installation(t)
 	ctx := context.Background()
-	hold(t, target, 300*time.Millisecond)
+	lock := filepath.Join(filepath.Dir(target), lockName)
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hold(t, lock, 300*time.Millisecond)
+	hold(t, target, 600*time.Millisecond)
 	backup, err := Swap(ctx, target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version)
 	if err != nil {
 		t.Fatalf("swap: %v", err)
