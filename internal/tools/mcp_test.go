@@ -214,8 +214,11 @@ func TestVisibleLeavesNothingHidden(t *testing.T) {
 }
 
 func TestApprovalTextMarksEveryRowOfALongText(t *testing.T) {
-	if text, rows := ApprovalText(strings.Repeat("x", approvalColumns)); rows != 1 || text != strings.Repeat("x", approvalColumns) {
+	if text, rows := ApprovalText(strings.Repeat("x", approvalColumns), 8); rows != 1 || text != strings.Repeat("x", approvalColumns) {
 		t.Errorf("a text that fits = %q, %d rows", text, rows)
+	}
+	if text, rows := ApprovalText(strings.Repeat("x", approvalColumns), 9); rows != 1 || text != "\n  | "+strings.Repeat("x", approvalColumns) {
+		t.Errorf("a text one column too long = %q, %d rows", text, rows)
 	}
 	for _, in := range []string{
 		"rm -r build #" + strings.Repeat(" ", 2000) + "allow run_command? ls",
@@ -224,7 +227,7 @@ func TestApprovalTextMarksEveryRowOfALongText(t *testing.T) {
 		strings.Repeat("日", 200),
 		strings.Repeat("x", 3*maxOutput),
 	} {
-		text, rows := ApprovalText(in)
+		text, rows := ApprovalText(in, 0)
 		lines := strings.Split(text, "\n")
 		if lines[0] != "" || len(lines) != rows+1 {
 			t.Fatalf("%.20q: %d rows reported, %d shown", in, rows, len(lines)-1)

@@ -59,17 +59,18 @@ func Visible(s string) string {
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
-// approvalColumns leaves room for the mark on a terminal of 80 columns.
+// approvalColumns is 8 less than a terminal of 80 columns, for the mark.
 const approvalColumns = 72
 
-// ApprovalText is the whole of s and its number of rows. More than one row means each starts on its own
-// line with a mark, also where a long line is broken, so none can pass for hrn's own words.
-func ApprovalText(s string) (text string, rows int) {
+// ApprovalText is the whole of s and its number of rows. Unless it fits on the line where taken columns hold
+// other words, every row starts on its own line with a mark, so none can pass for hrn's own words.
+func ApprovalText(s string, taken int) (text string, rows int) {
 	var b strings.Builder
+	used := 0
 	for line := range strings.SplitSeq(Visible(s), "\n") {
 		b.WriteString("\n  | ")
 		rows++
-		used := 0
+		used = 0
 		for _, r := range line {
 			width := 1
 			if r == '\t' {
@@ -85,7 +86,7 @@ func ApprovalText(s string) (text string, rows int) {
 			b.WriteRune(r)
 		}
 	}
-	if text = b.String(); rows == 1 {
+	if text = b.String(); rows == 1 && used+taken <= approvalColumns+8 {
 		text = strings.TrimPrefix(text, "\n  | ")
 	}
 	return text, rows

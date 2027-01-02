@@ -1652,9 +1652,14 @@ func statuses(h map[string]int) string {
 
 // approvalPrompt ends a long question with its length, as its start may have scrolled off the screen.
 func approvalPrompt(req agent.ApprovalRequest) string {
-	text, rows := tools.ApprovalText(req.Summary)
-	if rows == 1 {
-		return fmt.Sprintf("\n\x1b[33mallow %s?\x1b[0m %s [y/N] ", req.Tool, text)
+	question := "allow " + req.Tool + "?"
+	text, rows := tools.ApprovalText(req.Summary, len(question+"  [y/N] "))
+	if !strings.HasPrefix(text, "\n") {
+		return fmt.Sprintf("\n\x1b[33m%s\x1b[0m %s [y/N] ", question, text)
 	}
-	return fmt.Sprintf("\n\x1b[33mallow %s?\x1b[0m%s\n\x1b[33mallow all %d lines above?\x1b[0m [y/N] ", req.Tool, text, rows)
+	above := "the line above"
+	if rows > 1 {
+		above = fmt.Sprintf("all %d lines above", rows)
+	}
+	return fmt.Sprintf("\n\x1b[33m%s\x1b[0m%s\n\x1b[33mallow %s?\x1b[0m [y/N] ", question, text, above)
 }

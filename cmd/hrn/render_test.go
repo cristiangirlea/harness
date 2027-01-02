@@ -165,3 +165,22 @@ func TestTheApprovalPromptShowsTheWholeCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnmarkedPromptFitsOnOneLine(t *testing.T) {
+	for _, req := range []agent.ApprovalRequest{
+		{Tool: "run_command", Summary: "rm -r b #" + strings.Repeat(" ", 52) + "allow ls? x"},
+		{Tool: "mcp__" + strings.Repeat("s", 60), Summary: `{"a":1}`},
+		{Tool: "run_command", Summary: strings.Repeat("x", 54)},
+		{Tool: "run_command", Summary: strings.Repeat("x", 55)},
+	} {
+		got := strings.NewReplacer("\x1b[33m", "", "\x1b[0m", "").Replace(approvalPrompt(req))
+		for _, line := range strings.Split(got, "\n") {
+			if strings.Contains(line, req.Summary) && !strings.HasPrefix(line, "  | ") && len(line) > 80 {
+				t.Errorf("%d columns without a mark: %q", len(line), line)
+			}
+		}
+		if marked := strings.Contains(got, "  | "); marked != (req.Summary != strings.Repeat("x", 54)) {
+			t.Errorf("marked = %v: %q", marked, got)
+		}
+	}
+}

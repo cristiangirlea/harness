@@ -930,7 +930,7 @@ func approver(ctx context.Context, call mcp.Call, runID string) func(agent.Appro
 		}
 		// Never cut the text: it is what is approved.
 		message := fmt.Sprintf("hrn run %s wants to run %s:", runID, req.Tool)
-		if text, rows := tools.ApprovalText(req.Summary); rows == 1 {
+		if text, rows := tools.ApprovalText(req.Summary, 8); rows == 1 {
 			message += "\n" + text
 		} else {
 			message += fmt.Sprintf("%s\n(%d lines)", text, rows)
