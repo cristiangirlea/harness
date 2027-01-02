@@ -418,6 +418,11 @@ when any failed. `--dry-run` prints the plan and changes nothing.
 it back the same way, the current binary becoming `hrn-<build>-<stamp>.rolledback[.exe]`. A
 target without a backup is reported as failed.
 
+**One at a time.** Only one update or rollback works in a folder at a time. Another waits up to ten
+seconds, and stops without changing anything when the first is still busy or has changed the copy
+meanwhile. The empty `.hrn-update.lock` beside the binary is for this. It stays there and never has to be
+removed: the lock ends with the process that holds it. hrn v0.4.0 and earlier do not look at it.
+
 **The watch.** A running `hrn watch` started from one of the targets is stopped after the swap
 and the new binary started detached with the same arguments, so `--lan`, `--addr` and
 `--public` settings survive. Its output goes to the files the old one wrote to where the

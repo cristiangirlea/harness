@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/nowindow"
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 // VersionFunc reads a binary's version.
@@ -79,6 +80,48 @@ func renameAside(from, to string) error {
 	})
 }
 
+const lockName = ".hrn-update.lock"
+
+var lockWait = 10 * time.Second // tests shorten it
+
+// alone keeps other updates and rollbacks out of target's folder, and refuses if one changed target since old was read.
+// The lock file stays: the system frees the lock when its holder ends, and removing the file would let two in.
+func alone(ctx context.Context, target string, old Version, version VersionFunc) (unlock func(), err error) {
+	lock := filepath.Join(filepath.Dir(target), lockName)
+	for deadline := time.Now().Add(lockWait); ; {
+		var ok bool
+		err = whileInUse(func() (err error) {
+			unlock, ok, err = ws.TryLock(lock)
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("lock the folder: %w", err)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another hrn update is working in %s; nothing changed, try again when it is done", filepath.Dir(target))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	// After an update by root the folder's owner must still be able to lock it, whatever root's umask.
+	_ = os.Chmod(lock, 0o644)
+	now, err := version(ctx, target)
+	if err == nil && now.Line != old.Line {
+		err = fmt.Errorf("another update changed it to %q meanwhile; nothing changed, run the command again", now.Line)
+	}
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
 const stampLayout = "20060102-1504"
 
 // BackupName returns hrn-<build>-<stamp>.prev with target's extension.
@@ -93,9 +136,11 @@ func rolledBackName(target string, cur Version, now time.Time) string {
 // Swap installs and verifies candidate, restoring on failure and returning its backup path on success.
 // Windows allows renaming running binaries, but forbids overwriting them.
 func Swap(ctx context.Context, target, candidate string, old, want Version, now time.Time, version VersionFunc) (string, error) {
-	if _, err := os.Stat(target); err != nil {
+	unlock, err := alone(ctx, target, old, version)
+	if err != nil {
 		return "", err
 	}
+	defer unlock()
 	backup := filepath.Join(filepath.Dir(target), BackupName(target, old, now))
 	if err := renameAside(target, backup); err != nil {
 		return "", err
@@ -197,8 +242,13 @@ func Backups(target string) ([]string, error) {
 	return out, nil
 }
 
-// Rollback restores the newest backup and returns its version, undoing renames on verification failure.
-func Rollback(ctx context.Context, target string, now time.Time, version VersionFunc) (Version, error) {
+// Rollback restores the newest backup of a target that says cur and returns its version, undoing renames on verification failure.
+func Rollback(ctx context.Context, target string, cur Version, now time.Time, version VersionFunc) (Version, error) {
+	unlock, err := alone(ctx, target, cur, version)
+	if err != nil {
+		return Version{}, err
+	}
+	defer unlock()
 	backups, err := Backups(target)
 	if err != nil {
 		return Version{}, err
@@ -207,7 +257,6 @@ func Rollback(ctx context.Context, target string, now time.Time, version Version
 		return Version{}, fmt.Errorf("%s: %w", target, ErrNoBackup)
 	}
 	backup := backups[0]
-	cur, _ := version(ctx, target)
 	aside := filepath.Join(filepath.Dir(target), rolledBackName(target, cur, now))
 	if err := renameAside(target, aside); err != nil {
 		return Version{}, err

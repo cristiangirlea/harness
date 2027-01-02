@@ -120,7 +120,7 @@ func Run(ctx context.Context, out io.Writer, o Options) (int, error) {
 				done[t] = true
 				continue
 			}
-			v, err := Rollback(ctx, t, o.Now(), o.Version)
+			v, err := Rollback(ctx, t, versions[t], o.Now(), o.Version)
 			if err != nil {
 				fmt.Fprintf(out, "failed %s: %v\n", t, err)
 				failed++

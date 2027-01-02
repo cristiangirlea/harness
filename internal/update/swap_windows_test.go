@@ -40,14 +40,19 @@ func hold(t *testing.T, name string, d time.Duration) {
 func TestSwapAndRollbackOutlastAFileThatIsBrieflyHeld(t *testing.T) {
 	target, candidate, version := installation(t)
 	ctx := context.Background()
-	hold(t, target, 300*time.Millisecond)
+	lock := filepath.Join(filepath.Dir(target), lockName)
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hold(t, lock, 300*time.Millisecond)
+	hold(t, target, 600*time.Millisecond)
 	backup, err := Swap(ctx, target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version)
 	if err != nil {
 		t.Fatalf("swap: %v", err)
 	}
 	hold(t, target, 300*time.Millisecond)
 	hold(t, backup, 600*time.Millisecond)
-	if got, err := Rollback(ctx, target, stamp.Add(time.Minute), version); err != nil || got.Line != oldLine {
+	if got, err := Rollback(ctx, target, parse(t, newLine), stamp.Add(time.Minute), version); err != nil || got.Line != oldLine {
 		t.Fatalf("rollback: %q, %v", got.Line, err)
 	}
 }
@@ -130,7 +135,7 @@ func TestARollbackThatCannotBeUndoneSaysWhereTheBinaryIs(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	_, err = Rollback(ctx, target, stamp.Add(time.Minute), version)
+	_, err = Rollback(ctx, target, parse(t, newLine), stamp.Add(time.Minute), version)
 	if err == nil || !strings.Contains(err.Error(), "the current binary could not be put back from ") || !strings.Contains(err.Error(), ".rolledback") {
 		t.Errorf("err = %v, want the place of the current binary", err)
 	}

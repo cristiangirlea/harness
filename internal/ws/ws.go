@@ -606,6 +606,12 @@ func lockCreate(ctx context.Context, dir string) (unlock func(), err error) {
 // The OS releases ownership on close or death.
 func TryLock(p string) (unlock func(), ok bool, err error) {
 	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o644)
+	if errors.Is(err, fs.ErrPermission) {
+		// Another user's lock file can still be locked through a read-only handle.
+		if r, readErr := os.Open(p); readErr == nil {
+			f, err = r, nil
+		}
+	}
 	if err != nil {
 		return nil, false, err
 	}
