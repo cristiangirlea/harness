@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -311,5 +313,27 @@ func TestKnowledgeShapedIdentifiers(t *testing.T) {
 	want := []string{"ERR_BUILD", "main.go", "src/build.go", "connection refused", "WorkerAuthorized", "HTTP", "429", "--max-cost"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("shaped = %q, want %q", got, want)
+	}
+}
+
+// The corpus is what `hrn knowledge markdown` builds, so its rule may not drift from the search's.
+func TestKnowledgeLabelledCorpusHoldsOnlyShapedIdentifiers(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "knowledge-labelled", "corpus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Entries []KnowledgeEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	if len(corpus.Entries) == 0 {
+		t.Fatal("the corpus has no entries")
+	}
+	for _, e := range corpus.Entries {
+		if shaped := knowledgeShapedIdentifiers(e.Identifiers); len(shaped) != len(e.Identifiers) {
+			t.Errorf("%s: identifiers = %q, of which shaped %q", e.Key, e.Identifiers, shaped)
+		}
 	}
 }
