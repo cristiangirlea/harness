@@ -510,7 +510,7 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request, what string, er
 func (s *server) lists(r *http.Request) lists {
 	var l lists
 	who := s.who(r)
-	runs, err := runlog.ListFor(who, s.opt.Runs)
+	rows, runs, err := s.readRuns(who)
 	if err != nil {
 		msg := "Runs could not be listed."
 		if s.opt.Public == nil {
@@ -518,18 +518,8 @@ func (s *server) lists(r *http.Request) lists {
 		}
 		l.Problems = append(l.Problems, msg)
 	}
-	if len(runs) > s.opt.Runs {
-		runs = runs[:s.opt.Runs]
-	}
-	// Derive purpose before shortening prompts; never expose full-path hover titles in shared rows.
 	vw := viewer{home: s.home, system: s.system}
-	for i, rec := range runs {
-		runs[i] = s.cleanRecord(rec)
-		r := runRow(runs[i])
-		r.Prompt, _ = firstLine(vw.shortener(rec.Task.Dir).shorten(runs[i].Task.Prompt))
-		l.Runs = append(l.Runs, r)
-	}
-	l.Purposes = cardOver(s.tallyRuns(who))
+	l.Runs, l.Purposes = rows, cardOver(runs)
 	batches, unreadable, err := s.listBatches()
 	if unreadable > 0 {
 		// Retry Windows rename races before reporting unreadable records.
