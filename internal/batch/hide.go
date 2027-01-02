@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // hideMaxBytes bounds what one attempt keeps in memory; nothing is removed when the matches exceed it.
@@ -20,6 +21,10 @@ type hiddenFiles struct {
 	// Opened before the agent ran, so a worktree path the agent swapped for a link cannot redirect the restore.
 	root  *os.Root
 	files []hiddenFile
+	// The index, resolved before the agent ran too, so its .git file cannot redirect the marks to another one.
+	dir    string
+	pin    []string
+	marked []string
 }
 
 type hiddenFile struct {
@@ -71,7 +76,9 @@ func hideFiles(ctx context.Context, dir, base string, globs []string) (*hiddenFi
 	if err != nil {
 		return h, err
 	}
+	// Closed before the agent runs: a hook it wrote into that folder would run as hrn in the restore.
 	defer g.close()
+	h.dir, h.pin = g.dir, g.pin
 	out, err := g.stdout(ctx, "ls-tree", "-r", "-z", "--name-only", "--end-of-options", base)
 	if err != nil {
 		return h, err
@@ -105,7 +112,56 @@ func hideFiles(ctx context.Context, dir, base string, globs []string) (*hiddenFi
 			return h, err
 		}
 	}
-	return h, nil
+	return h, h.mark(ctx, g)
+}
+
+// mark keeps git status, which some CLIs show their agent at the start, from listing the hidden files as deleted.
+func (h *hiddenFiles) mark(ctx context.Context, g *agentGit) error {
+	tags, err := g.indexTags(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range h.files {
+		if tag := tags[f.name]; tag == 'H' || tag == 'h' {
+			h.marked = append(h.marked, f.name)
+		}
+	}
+	return markIndex(ctx, g, "--skip-worktree", h.marked)
+}
+
+// unmark skips what git would refuse to mark: paths the agent took out of the index or left in conflict.
+func (h *hiddenFiles) unmark() error {
+	if len(h.marked) == 0 {
+		return nil
+	}
+	// A canceled batch still needs this.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	g := &agentGit{dir: h.dir, pin: h.pin}
+	if err := g.emptyHooks(); err != nil {
+		return err
+	}
+	defer g.close()
+	tags, err := g.indexTags(ctx)
+	if err != nil {
+		return err
+	}
+	// The letter does not say whether the mark is there: in a sparse checkout git shows none for a file that is back.
+	var names []string
+	for _, name := range h.marked {
+		if tag, ok := tags[name]; ok && tag != 'M' {
+			names = append(names, name)
+		}
+	}
+	return markIndex(ctx, g, "--no-skip-worktree", names)
+}
+
+func markIndex(ctx context.Context, g *agentGit, mark string, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	_, err := g.in(ctx, strings.Join(names, "\x00"), "update-index", "-z", mark, "--stdin")
+	return err
 }
 
 // readWithin fails instead of reading past the budget, whatever size the file reported earlier.
@@ -137,7 +193,8 @@ func (h *hiddenFiles) restore() error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	// Also when a file is missing: git status must show that to whoever looks at the tree.
+	return errors.Join(append(errs, h.unmark())...)
 }
 
 func (h *hiddenFiles) write(f hiddenFile) error {

@@ -493,7 +493,7 @@ func LoadConversation(id string) (Record, kernel.Conversation, error) {
 		}
 		return rec, conv, err
 	}
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := kernel.UnmarshalExact(data, &conv); err != nil {
 		return rec, conv, err
 	}
 	// Missing results must not discard pre-execution pins.

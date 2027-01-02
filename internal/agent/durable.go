@@ -60,7 +60,7 @@ func prepareDurable(task Task, req *apiRequest, res *Result) (*durableAPI, error
 		if cp.Pending != nil {
 			return nil, fmt.Errorf("%w: unresolved %s operation %s", ErrRecoveryRequired, cp.Pending.Kind, cp.Pending.ID)
 		}
-		if err := json.Unmarshal(cp.Request, req); err != nil {
+		if err := kernel.UnmarshalExact(cp.Request, req); err != nil {
 			return nil, fmt.Errorf("checkpoint request: %w", err)
 		}
 		req.betas = append([]string(nil), cp.Betas...)
@@ -100,7 +100,7 @@ func (d *durableAPI) persist(ctx context.Context, boundary string, req apiReques
 
 func (d *durableAPI) response() (*apiResponse, error) {
 	var response apiResponse
-	if err := json.Unmarshal(d.checkpoint.Response, &response); err != nil {
+	if err := kernel.UnmarshalExact(d.checkpoint.Response, &response); err != nil {
 		return nil, err
 	}
 	response.invalidInput = d.checkpoint.InvalidInput

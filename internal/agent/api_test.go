@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristiangirlea/harness/internal/kernel"
 	"github.com/cristiangirlea/harness/internal/mcp"
 	"github.com/cristiangirlea/harness/internal/tools"
 )
@@ -310,6 +311,25 @@ func runFake(t *testing.T, turns [][]string, task Task) (Result, []Event, *fakeA
 		}
 	})
 	return res, events, fake
+}
+
+func TestAContinuedRunSendsSavedNumbersBackAsTheyWereReceived(t *testing.T) {
+	const input = `{"id":9007199254740993,"size":1e400}`
+	var saved Conversation
+	if err := kernel.UnmarshalExact([]byte(`{"model":"claude-opus-5","messages":[`+
+		`{"role":"user","content":[{"type":"text","text":"go"}]},`+
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"effect","input":`+input+`}]},`+
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},`+
+		`{"role":"assistant","content":[{"type":"text","text":"done"}]}]}`), &saved); err != nil {
+		t.Fatal(err)
+	}
+	res, _, fake := runFake(t, [][]string{textTurn("again")}, Task{Prompt: "more", Dir: t.TempDir(), Resume: &saved})
+	if res.Status != StatusOK || len(fake.bodies) != 1 {
+		t.Fatalf("continued run = %+v after %d requests", res, len(fake.bodies))
+	}
+	if body := string(fake.bodies[0]); !strings.Contains(body, `"input":`+input) {
+		t.Errorf("the saved input changed on the way back: %s", body)
+	}
 }
 
 // lastToolResult pulls the tool_result block out of the final request.

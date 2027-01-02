@@ -646,6 +646,36 @@ func TestLoadConversation(t *testing.T) {
 	}
 }
 
+func TestLoadConversationKeepsNumbersAsSent(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	w, err := Create("api", kernel.Task{Prompt: "first", Dir: "."}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(kernel.Result{Status: kernel.StatusOK}); err != nil {
+		t.Fatal(err)
+	}
+	const saved = `{"model":"claude-opus-5","messages":[{"role":"assistant","content":[{"input":{"id":9007199254740993,"size":1e400},"type":"tool_use"}]}]}`
+	path := filepath.Join(w.Dir(), "messages.json")
+	if err := os.WriteFile(path, []byte(saved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, conv, err := LoadConversation(w.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(conv); err != nil || string(got) != saved {
+		t.Errorf("loaded conversation = %s (err %v)\nwant %s", got, err, saved)
+	}
+
+	if err := os.WriteFile(path, []byte(saved+"{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadConversation(w.ID()); err == nil {
+		t.Error("a conversation file with text after its end was accepted")
+	}
+}
+
 func TestChainFollowsContinuesOldestFirst(t *testing.T) {
 	t.Setenv("HRN_HOME", t.TempDir())
 	task := kernel.Task{Prompt: "p", Dir: t.TempDir()}

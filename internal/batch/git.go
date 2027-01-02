@@ -295,11 +295,28 @@ func newAgentGit(ctx context.Context, dir string) (*agentGit, error) {
 	if err != nil {
 		return nil, err
 	}
-	if g.hooks, err = os.MkdirTemp("", "hrn-empty-hooks-"); err != nil {
+	return g, g.emptyHooks()
+}
+
+func (g *agentGit) emptyHooks() (err error) {
+	g.hooks, err = os.MkdirTemp("", "hrn-empty-hooks-")
+	g.temp = err == nil
+	return err
+}
+
+// indexTags maps each path in the index to the letter git ls-files -v gives it.
+func (g *agentGit) indexTags(ctx context.Context) (map[string]byte, error) {
+	out, err := g.stdout(ctx, "ls-files", "-v", "-z")
+	if err != nil {
 		return nil, err
 	}
-	g.temp = true
-	return g, nil
+	tags := map[string]byte{}
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if len(entry) > 2 {
+			tags[entry[2:]] = entry[0]
+		}
+	}
+	return tags, nil
 }
 
 // Trust operator hooks, never hooks paths in shared config.
@@ -506,6 +523,29 @@ func hasChanges(wt string) (bool, error) {
 	// Preserve untracked work on removal; startup must allow .hrn/worktrees.
 	lines, err := dirtyPaths(ctx, wt, true)
 	return len(lines) > 0, err
+}
+
+// leftMarked reports skip-worktree marks, as a killed hide leaves, under which git status shows no change.
+func leftMarked(wt string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	g, err := newAgentGit(ctx, wt)
+	if err != nil {
+		return false, err
+	}
+	defer g.close()
+	tags, err := g.indexTags(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, tag := range tags {
+		if tag == 'S' || tag == 's' {
+			// A sparse checkout marks what it leaves out.
+			sparse, err := g.stdout(ctx, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout")
+			return strings.TrimSpace(sparse) != "true", err
+		}
+	}
+	return false, nil
 }
 
 // cleanTree says the worktree holds no change and nothing untracked but files matching hide.

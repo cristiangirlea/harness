@@ -114,6 +114,9 @@ func removeTaskClaim(res Result, tr TaskResult) (bool, error) {
 		if dirty, err := hasChanges(tr.Worktree); err == nil && dirty {
 			return false, fmt.Errorf("%s has uncommitted changes; commit or discard them first", tr.Worktree)
 		}
+		if left, err := leftMarked(tr.Worktree); err == nil && left {
+			return false, fmt.Errorf("%s has files marked skip-worktree, whose changes git status does not show; clear the marks with git update-index --no-skip-worktree first", tr.Worktree)
+		}
 	}
 	had := hadBranch()
 	err = removeWorktree(res.Dir, tr)

@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cristiangirlea/harness/internal/nowindow"
@@ -47,6 +49,36 @@ func RunVersion(ctx context.Context, path string) (Version, error) {
 // ErrNoBackup indicates no adjacent rollback backup.
 var ErrNoBackup = errors.New("no backup beside it")
 
+var renameBudget = 3 * time.Second // tests shorten it
+
+// whileInUse tries again while Windows says the file is in use, as a virus scanner makes it for a moment after a write.
+func whileInUse(try func() error) error {
+	for deadline := time.Now().Add(renameBudget); ; time.Sleep(50 * time.Millisecond) {
+		err := try()
+		inUse := runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(32)) || errors.Is(err, os.ErrPermission))
+		if !inUse || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
+func rename(from, to string) error {
+	return whileInUse(func() error { return os.Rename(from, to) })
+}
+
+// renameAside looks at the new name before every try: another update may have put the only old build there meanwhile.
+func renameAside(from, to string) error {
+	return whileInUse(func() error {
+		if _, err := os.Stat(to); err == nil {
+			return fmt.Errorf("%s exists already; wait a minute or move it", to)
+		}
+		if err := os.Rename(from, to); err != nil {
+			return fmt.Errorf("rename aside: %w", err)
+		}
+		return nil
+	})
+}
+
 const stampLayout = "20060102-1504"
 
 // BackupName returns hrn-<build>-<stamp>.prev with target's extension.
@@ -65,11 +97,8 @@ func Swap(ctx context.Context, target, candidate string, old, want Version, now 
 		return "", err
 	}
 	backup := filepath.Join(filepath.Dir(target), BackupName(target, old, now))
-	if _, err := os.Stat(backup); err == nil {
-		return "", fmt.Errorf("%s exists already; wait a minute or move it", backup)
-	}
-	if err := os.Rename(target, backup); err != nil {
-		return "", fmt.Errorf("rename aside: %w", err)
+	if err := renameAside(target, backup); err != nil {
+		return "", err
 	}
 	if err := install(candidate, target); err != nil {
 		return "", restore(backup, target, fmt.Errorf("copy in: %w", err))
@@ -109,7 +138,7 @@ func install(src, dst string) error {
 		os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
+	if err := rename(tmpName, dst); err != nil {
 		os.Remove(tmpName)
 		return err
 	}
@@ -120,11 +149,11 @@ func restore(backup, target string, cause error) error {
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		// Windows may allow renaming a running binary when deletion fails.
 		os.Remove(target + ".failed")
-		if err := os.Rename(target, target+".failed"); err != nil {
+		if err := rename(target, target+".failed"); err != nil {
 			return fmt.Errorf("%w; and the failed file could not be moved: %v; the old binary is %s", cause, err, backup)
 		}
 	}
-	if err := os.Rename(backup, target); err != nil {
+	if err := rename(backup, target); err != nil {
 		return fmt.Errorf("%w; and the backup could not be put back: %v; the old binary is %s", cause, err, backup)
 	}
 	return fmt.Errorf("%w; the old binary was put back", cause)
@@ -180,23 +209,23 @@ func Rollback(ctx context.Context, target string, now time.Time, version Version
 	backup := backups[0]
 	cur, _ := version(ctx, target)
 	aside := filepath.Join(filepath.Dir(target), rolledBackName(target, cur, now))
-	if _, err := os.Stat(aside); err == nil {
-		return Version{}, fmt.Errorf("%s exists already; wait a minute or move it", aside)
+	if err := renameAside(target, aside); err != nil {
+		return Version{}, err
 	}
-	if err := os.Rename(target, aside); err != nil {
-		return Version{}, fmt.Errorf("rename aside: %w", err)
-	}
-	if err := os.Rename(backup, target); err != nil {
-		os.Rename(aside, target)
-		return Version{}, fmt.Errorf("put the backup in place: %w", err)
+	if err := rename(backup, target); err != nil {
+		err = fmt.Errorf("put the backup in place: %w", err)
+		if back := rename(aside, target); back != nil {
+			return Version{}, fmt.Errorf("%w; and the current binary could not be put back from %s: %v", err, aside, back)
+		}
+		return Version{}, err
 	}
 	got, err := version(ctx, target)
 	if err != nil {
 		undo := fmt.Errorf("%s does not answer version: %w", filepath.Base(backup), err)
-		if err := os.Rename(target, backup); err != nil {
+		if err := rename(target, backup); err != nil {
 			return Version{}, fmt.Errorf("%w; and it could not be moved back: %v", undo, err)
 		}
-		if err := os.Rename(aside, target); err != nil {
+		if err := rename(aside, target); err != nil {
 			return Version{}, fmt.Errorf("%w; and the current binary could not be put back from %s: %v", undo, aside, err)
 		}
 		return Version{}, fmt.Errorf("%w; nothing changed", undo)

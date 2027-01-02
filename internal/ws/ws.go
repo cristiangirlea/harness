@@ -680,7 +680,31 @@ func changes(ctx context.Context, dir string) ([]string, error) {
 			lines = append(lines, strings.TrimSpace(l))
 		}
 	}
-	return lines, nil
+	marked, err := marked(ctx, dir)
+	return append(lines, marked...), err
+}
+
+// marked names files whose changes git status does not show, as a batch that was killed while it hid files leaves them.
+// A sparse checkout marks what it leaves out, and a switch there brings back the rest.
+func marked(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitStdout(ctx, dir, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if len(entry) < 3 || entry[0] != 'S' && entry[0] != 's' {
+			continue
+		}
+		if len(names) == 0 {
+			sparse, err := gitStdout(ctx, dir, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout")
+			if err != nil || strings.TrimSpace(sparse) == "true" {
+				return nil, err
+			}
+		}
+		names = append(names, entry[2:]+" (marked skip-worktree)")
+	}
+	return names, nil
 }
 
 func firstFew(lines []string) string {

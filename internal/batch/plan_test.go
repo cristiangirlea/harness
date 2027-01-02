@@ -114,6 +114,9 @@ func TestPlanStage(t *testing.T) {
 						if _, err := os.Stat(filepath.Join(task.Dir, "README.md")); !os.IsNotExist(err) {
 							problem = fmt.Errorf("planner can see hidden README.md: %v", err)
 						}
+						if out := git(t, task.Dir, "status", "--porcelain"); strings.Contains(out, "README.md") {
+							problem = fmt.Errorf("git status names hidden README.md to the planner: %q", out)
+						}
 						name := "README.extra"
 						if scenario == "hidden-recreated" {
 							name = "README.md"
