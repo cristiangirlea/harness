@@ -2,6 +2,7 @@ package eval
 
 import (
 	"encoding/json"
+	"github.com/cristiangirlea/harness/internal/agent"
 	"github.com/cristiangirlea/harness/internal/report"
 	"math"
 	"os"
@@ -245,6 +246,17 @@ func TestRetrievalCountsRunsThatReportTokensWithoutUsageMetadata(t *testing.T) {
 	}
 	if out.ComparablePairs != 30 || out.BaselineMedian == nil || *out.BaselineMedian != 1000 {
 		t.Fatalf("%d comparable pairs with median %v, want 30 with 1000", out.ComparablePairs, out.BaselineMedian)
+	}
+
+	// A run that was cut off holds the tokens of its finished steps only.
+	for status, want := range map[agent.Status]int{
+		agent.StatusMaxTurns: 30, agent.StatusBudget: 30, agent.StatusRefused: 30, agent.StatusInvalidOutput: 30,
+		agent.StatusTimeout: 29, agent.StatusCanceled: 29, agent.StatusError: 29,
+	} {
+		s[1].Usage.Passed, s[1].Usage.Attempts[0].Status = false, status
+		if out, err := CompareRetrieval(m, s, p, p, 1); err != nil || out.ComparablePairs != want {
+			t.Errorf("one run ended %s: %d comparable pairs (%v), want %d", status, out.ComparablePairs, err, want)
+		}
 	}
 }
 
