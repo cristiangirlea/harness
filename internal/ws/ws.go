@@ -569,36 +569,64 @@ func lockExisting(ctx context.Context, main, path string) (skip string, err erro
 // Lease first, then serialize git add/list/lock to hide incomplete admin directories.
 // Never remove this file: OS ownership releases on close or death.
 func lockCreate(ctx context.Context, dir string) (unlock func(), err error) {
-	p := filepath.Join(dir, ".create.lock")
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o644)
+	return LockWithTimeout(ctx, filepath.Join(dir, ".create.lock"), 0o644, createLockWait)
+}
+
+// LockWithTimeout waits up to wait for an exclusive lock, creating p with perm if needed.
+// Leave p in place because the OS releases the lock on close or process exit.
+func LockWithTimeout(ctx context.Context, p string, perm os.FileMode, wait time.Duration) (unlock func(), err error) {
+	deadline := time.Now().Add(wait)
+	check := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now := time.Now()
+		if end, ok := ctx.Deadline(); ok && !now.Before(end) {
+			return context.DeadlineExceeded
+		}
+		if !now.Before(deadline) {
+			return fmt.Errorf("waited %s for %s, which another process kept holding", wait, p)
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, perm)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(createLockWait)
 	delay := 10 * time.Millisecond
+	// Leave short waits several chances to observe a release before the deadline.
+	maxDelay := min(200*time.Millisecond, max(delay, wait/10))
 	for {
+		if err := check(); err != nil {
+			f.Close()
+			return nil, err
+		}
 		ok, err := tryLock(f)
 		if err != nil {
 			f.Close()
 			return nil, fmt.Errorf("locking %s: %w", p, err)
 		}
 		if ok {
-			return func() {
+			unlock := func() {
 				unlockFile(f)
 				f.Close()
-			}, nil
-		}
-		if time.Now().After(deadline) {
-			f.Close()
-			return nil, fmt.Errorf("waited %s for %s, which other takes kept holding", createLockWait, p)
+			}
+			if err := check(); err != nil {
+				unlock()
+				return nil, err
+			}
+			return unlock, nil
 		}
 		select {
 		case <-ctx.Done():
 			f.Close()
 			return nil, ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(min(delay, time.Until(deadline))):
 		}
-		delay = min(delay*2, 200*time.Millisecond)
+		delay = min(delay*2, maxDelay)
 	}
 }
 

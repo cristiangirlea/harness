@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristiangirlea/harness/internal/ws"
 )
 
 func at(t *testing.T, s string) time.Time {
@@ -54,6 +56,29 @@ func TestAppendAddsOnlyTheKeysTheLedgerLacks(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []Event{a, b}) {
 		t.Fatalf("Load = %+v, want %+v", got, []Event{a, b})
+	}
+}
+
+func TestAppendTimesOutWithoutWritingWhenAnotherFoldHoldsTheLock(t *testing.T) {
+	t.Setenv("HRN_HOME", t.TempDir())
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := ws.LockWithTimeout(t.Context(), ledgerPath()+".lock", 0o600, ledgerLockWait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	started := time.Now()
+	n, err := Append([]Event{{Key: "review:r1"}})
+	if elapsed := time.Since(started); elapsed < ledgerLockWait {
+		t.Fatalf("Append gave up after %s, want at least %s", elapsed, ledgerLockWait)
+	}
+	if n != 0 || err == nil || !strings.Contains(err.Error(), "waited "+ledgerLockWait.String()) {
+		t.Fatalf("Append = %d, %v, want a lock timeout", n, err)
+	}
+	if _, err := os.Stat(ledgerPath()); !os.IsNotExist(err) {
+		t.Fatalf("ledger created while locked: %v", err)
 	}
 }
 

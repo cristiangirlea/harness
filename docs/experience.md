@@ -172,6 +172,9 @@ Records whose folder is not inside a Git checkout name no repository here or for
   `{"key": "pr:example/app#12", "kind": "pr_merged", "track": "delivery", "xp": 50, "at": "2026-11-02T14:05:00Z", "repo": "example/app"}`.
   `track` is `delivery`, `practice`, `ada` or `badge`. A correction carries
   `"cancels": "<key>"`.
+- `events.jsonl.lock`: only one fold at a time can check keys and append. A fold
+  waits up to 250 ms total for the event and badge appends. The file stays in place after the
+  operating system releases the lock on close or process exit.
 - `reps/<date>.json`: the day's exercise, the attempt number, the masked material, the
   masked text shown afterwards, the answer, the self-mark and when it was answered. Named
   reads are stored in the same daily file. A read records `settled: true` when GitHub
@@ -222,7 +225,7 @@ the answer to a plan backend (a CLI backend, never the api backend).
 
 `hrn bot stats --json` first folds new run, batch and eval records into the ledger, as
 the text form does, so a reader sees current numbers; it skips the practice rebuild (no
-`gh`, no network) and selects no exercise. It may write `events.jsonl`,
+`gh`, no network) and selects no exercise. It may write `events.jsonl`, `events.jsonl.lock`,
 `merged-scripts.json` and `familiarity-cache.json`, and fails with no JSON output if the
 records cannot be folded. It prints one JSON object, versioned by `version`
 (currently `1`). The version changes only when a reader would break; fields may

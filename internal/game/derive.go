@@ -454,7 +454,8 @@ func Fold(r Records) error {
 	if err != nil {
 		return err
 	}
-	if _, err := Append(events); err != nil {
+	remaining := ledgerLockWait
+	if _, err := appendWithBudget(events, &remaining); err != nil {
 		return err
 	}
 	events, _, err = Load()
@@ -490,7 +491,7 @@ func Fold(r Records) error {
 			break
 		}
 	}
-	_, err = Append(badges)
+	_, err = appendWithBudget(badges, &remaining)
 	return err
 }
 
