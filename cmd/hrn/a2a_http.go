@@ -99,7 +99,7 @@ func a2aStatusHandler(addr, key string, viewer owner.Viewer, id string) http.Han
 				state = "TASK_STATE_CANCELED"
 			case kernel.StatusRefused:
 				state = "TASK_STATE_REJECTED"
-			case kernel.StatusError, kernel.StatusBudget, kernel.StatusLimited, kernel.StatusMaxTurns, kernel.StatusTimeout:
+			case kernel.StatusError, kernel.StatusBudget, kernel.StatusLimited, kernel.StatusMaxTurns, kernel.StatusTimeout, kernel.StatusInvalidOutput:
 				state = "TASK_STATE_FAILED"
 			default:
 				w.WriteHeader(500)
