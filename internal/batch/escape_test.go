@@ -83,7 +83,11 @@ func TestAgentGitReadsOnlyTheConfigScansOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kv := range g.env(ctx) {
+	env, err := g.env(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range env {
 		if strings.HasPrefix(kv, "GIT_CONFIG_KEY_") && strings.Contains(kv, "filter.evil") {
 			t.Fatalf("a setup trace line became an override: %q", kv)
 		}
@@ -411,7 +415,11 @@ func TestOnlyAPromisorInTheRepositoryConfigBlocksTransports(t *testing.T) {
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	blocked := func(dir string) bool {
-		return slices.Contains(agentConfigOverrides(context.Background(), dir, nil, t.TempDir(), true), [2]string{"protocol.allow", "never"})
+		pairs, err := agentConfigOverrides(context.Background(), dir, nil, t.TempDir(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(pairs, [2]string{"protocol.allow", "never"})
 	}
 	for _, kv := range [][2]string{{"extensions.partialClone", "evil"}, {"remote.Evil.promisor", "true"}, {"remote.Evil.partialCloneFilter", "blob:none"}} {
 		dir := initRepo(t)
@@ -551,7 +559,11 @@ func TestHooksNamedInConfigAreTurnedOffByWhoWroteThem(t *testing.T) {
 			t.Fatal(err)
 		}
 		var off []string
-		for _, kv := range g.env(ctx) {
+		env, err := g.env(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range env {
 			if _, key, _ := strings.Cut(kv, "="); strings.HasPrefix(key, "hook.") {
 				off = append(off, strings.TrimSuffix(strings.TrimPrefix(key, "hook."), ".enabled"))
 			}
@@ -575,4 +587,87 @@ func TestNoHookCanBePutWhereGuardedGitLooks(t *testing.T) {
 	if err := os.MkdirAll(g.hooks, 0o755); err == nil {
 		t.Errorf("%s is or can become a folder", g.hooks)
 	}
+}
+
+// git config cannot write such a name, but an agent can edit the file.
+func TestProgramsWithANameHrnCannotOverrideStopTheCommand(t *testing.T) {
+	// glibc matches no invalid byte in a UTF-8 locale.
+	t.Setenv("LC_ALL", "C.UTF-8")
+	for _, section := range []string{
+		"[hook \"a\xffb\"]\n\tcommand = true\n\tevent = post-commit\n",
+		"[filter \"a\xffb\"]\n\tclean = cat\n",
+		"[merge \"a\xffb\"]\n\tdriver = true\n",
+	} {
+		dir := initRepo(t)
+		config := filepath.Join(dir, ".git", "config")
+		data, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(config, append(data, section...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		for name, open := range map[string]func(context.Context, string) (*agentGit, error){"agent's": newAgentGit, "operator's": newRepoGit} {
+			g, err := open(ctx, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.out(ctx, "commit", "-q", "--allow-empty", "-m", "x"); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
+				t.Errorf("%s repository with %q: %v, want a refusal", name, section, err)
+			}
+		}
+	}
+}
+
+func TestAddWorktreeRefusesAConditionalIncludeInTheRepositoryConfig(t *testing.T) {
+	included := filepath.Join(t.TempDir(), "included")
+	if err := os.WriteFile(included, []byte("[user]\n\tname = x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	for _, condition := range []string{"onbranch:ta*", "gitdir:**/worktrees/**"} {
+		key := "includeIf." + condition + ".path"
+		dir := initRepo(t)
+		tr := TaskResult{Branch: "task", Worktree: filepath.Join(t.TempDir(), "task")}
+		git(t, dir, "config", "--global", key, filepath.ToSlash(included))
+		if err := addWorktree(context.Background(), dir, tr, "HEAD"); err != nil {
+			t.Errorf("%s in the operator's own config: %v", condition, err)
+		}
+		tr = TaskResult{Branch: "task2", Worktree: filepath.Join(t.TempDir(), "task2")}
+		git(t, dir, "config", key, filepath.ToSlash(included))
+		if err := addWorktree(context.Background(), dir, tr, "HEAD"); err == nil || !strings.Contains(err.Error(), "conditional include") {
+			t.Errorf("%s in the repository config: %v, want a refusal", condition, err)
+		}
+		if out := git(t, dir, "branch", "--list", "task2"); out != "" {
+			t.Errorf("the refusal left branch %q", out)
+		}
+	}
+}
+
+func TestBranchCleanupDoesNotRunHooksFromTheSharedRepositoryConfig(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("HRN_TEST_HOOK_MARKER", marker)
+	dir := initRepo(t)
+	wt := filepath.Join(t.TempDir(), "task")
+	git(t, dir, "worktree", "add", "-q", "-b", "fresh", wt)
+	git(t, dir, "branch", "slot")
+	git(t, dir, "branch", "dropped")
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "reference-transaction"), []byte("#!/bin/sh\nprintf ran > \"$HRN_TEST_HOOK_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	if err := removeWorktree(dir, TaskResult{ID: "fresh", Branch: "fresh", Worktree: wt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeSlotBranch(dir, TaskResult{ID: "slot", Branch: "slot"}); err != nil {
+		t.Fatal(err)
+	}
+	dropBranch(dir, "dropped")
+	if out := git(t, dir, "branch", "--list", "fresh", "slot", "dropped"); out != "" {
+		t.Fatalf("branches left: %s", out)
+	}
+	assertNotRan(t, marker, "a reference-transaction hook during cleanup", func() { git(t, dir, "branch", "control") })
 }

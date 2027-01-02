@@ -349,6 +349,15 @@ func operatorHooksPath(ctx context.Context, dir string, pin []string) string {
 	return path
 }
 
+// repoOut changes the operator's repository without running programs its shared config names.
+func repoOut(ctx context.Context, root string, args ...string) (string, error) {
+	g, err := newRepoGit(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return g.out(ctx, args...)
+}
+
 // Find .git directly; shared core.worktree can redirect rev-parse.
 func repoRoot(ctx context.Context, dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
@@ -389,25 +398,38 @@ func pinnedGit(ctx context.Context, dir string) (*agentGit, error) {
 }
 
 func (g *agentGit) out(ctx context.Context, args ...string) (string, error) {
-	return gitOutEnv(ctx, g.dir, g.env(ctx), "", args...)
+	return g.in(ctx, "", args...)
 }
 
 func (g *agentGit) in(ctx context.Context, stdin string, args ...string) (string, error) {
-	return gitOutEnv(ctx, g.dir, g.env(ctx), stdin, args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitOutEnv(ctx, g.dir, env, stdin, args...)
 }
 
 func (g *agentGit) stdout(ctx context.Context, args ...string) (string, error) {
-	return gitStdoutEnv(ctx, g.dir, g.env(ctx), args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitStdoutEnv(ctx, g.dir, env, args...)
 }
 
 // Untranslated wording keeps a value git prints the same on every machine.
 func (g *agentGit) stdoutIn(ctx context.Context, stdin string, args ...string) (string, error) {
-	return gitStdoutIn(ctx, g.dir, append(g.env(ctx), "LC_ALL=C", "LANGUAGE="), stdin, args...)
+	env, err := g.env(ctx)
+	if err != nil {
+		return "", err
+	}
+	return gitStdoutIn(ctx, g.dir, append(env, "LC_ALL=C", "LANGUAGE="), stdin, args...)
 }
 
 // Rescan: agent descendants can install filters between commands.
-func (g *agentGit) env(ctx context.Context) []string {
-	return append(slices.Clone(g.pin), configEnv(agentConfigOverrides(ctx, g.dir, g.pin, g.hooks, g.noHooks))...)
+func (g *agentGit) env(ctx context.Context) ([]string, error) {
+	pairs, err := agentConfigOverrides(ctx, g.dir, g.pin, g.hooks, g.noHooks)
+	return append(slices.Clone(g.pin), configEnv(pairs)...), err
 }
 
 // Append guards last so they override operator entries.
@@ -426,7 +448,7 @@ func configEnv(pairs [][2]string) []string {
 }
 
 // Block local/worktree programs; trust global/system drivers, and hooks unless noHooks.
-func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks string, noHooks bool) [][2]string {
+func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks string, noHooks bool) ([][2]string, error) {
 	pairs := [][2]string{
 		{"core.hooksPath", hooks},
 		{"maintenance.auto", "false"},
@@ -435,25 +457,30 @@ func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks s
 		{"status.submoduleSummary", "false"},
 		{"submodule.recurse", "false"},
 	}
-	out, err := gitStdoutEnv(ctx, dir, pin, "config", "--show-scope", "--name-only", "-z", "--get-regexp",
+	// In a UTF-8 locale the pattern would pass over a name with an invalid byte.
+	out, err := gitStdoutEnv(ctx, dir, append(slices.Clone(pin), "LC_ALL=C"), "config", "--show-scope", "--name-only", "-z", "--get-regexp",
 		`^(hook\..*\.(command|event)|filter\..*\.(clean|smudge|process)|merge\..*\.driver|core\.fsmonitor|gpg\..*program|gpg\.ssh\.defaultkeycommand|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`)
 	if err != nil {
-		return pairs
+		return pairs, nil
 	}
 	seen := map[string]bool{}
 	for entries := strings.Split(out, "\x00"); len(entries) > 1; entries = entries[2:] {
 		scope, key := entries[0], entries[1]
 		operators := scope == "global" || scope == "system" || scope == "command"
+		hook, isHook := strings.CutPrefix(key, "hook.")
+		if operators && !(isHook && noHooks) {
+			continue
+		}
+		if err := gitenv.Overridable(key); err != nil {
+			return nil, err
+		}
 		// Git runs hooks named in its config whatever core.hooksPath says.
-		if rest, ok := strings.CutPrefix(key, "hook."); ok {
-			name := rest[:strings.LastIndexByte(rest, '.')]
-			if (noHooks || !operators) && !seen["hook:"+name] {
+		if isHook {
+			name := hook[:strings.LastIndexByte(hook, '.')]
+			if !seen["hook:"+name] {
 				seen["hook:"+name] = true
 				pairs = append(pairs, [2]string{"hook." + name + ".enabled", "false"})
 			}
-			continue
-		}
-		if operators {
 			continue
 		}
 		switch {
@@ -510,7 +537,7 @@ func agentConfigOverrides(ctx context.Context, dir string, pin []string, hooks s
 			)
 		}
 	}
-	return pairs
+	return pairs, nil
 }
 
 func hasChanges(wt string) (bool, error) {
@@ -639,7 +666,11 @@ func CheckoutTree(ctx context.Context, repo, commit, dir string) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	env := append(g.env(ctx), "GIT_INDEX_FILE="+filepath.Join(scratch, "index"), "GIT_WORK_TREE="+dir)
+	env, err := g.env(ctx)
+	if err != nil {
+		return err
+	}
+	env = append(env, "GIT_INDEX_FILE="+filepath.Join(scratch, "index"), "GIT_WORK_TREE="+dir)
 	// Block fsmonitor and aliases like GIT~1 that could overwrite .git.
 	guard := []string{"-c", "core.fsmonitor=false", "-c", "core.protectNTFS=true", "-c", "core.protectHFS=true"}
 	if _, err := gitOutEnv(ctx, g.dir, env, "", append(slices.Clone(guard), "read-tree", "--", commit+"^{tree}")...); err != nil {

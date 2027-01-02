@@ -105,7 +105,7 @@ func changes(dir, base string) string {
 	if _, err := git(dir, nil, "rev-parse", "--is-inside-work-tree"); err != nil {
 		return "--- workspace changes\n(not a git repository, or git could not read it: no diff)\n"
 	}
-	off, err := gitenv.FiltersOff(dir)
+	off, err := gitenv.ProgramsOff(dir)
 	if err != nil {
 		return fmt.Sprintf("%s(git config could not be read, so no diff was taken: %s)\n", title, clipTo(err.Error(), 200))
 	}

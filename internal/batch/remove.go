@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,10 +184,10 @@ func removeSlotBranch(root string, tr TaskResult) error {
 			return errors.New("missing import identity")
 		}
 		// A moved or reused branch belongs to its new holder.
-		_, err = gitOut(ctx, root, "update-ref", "--no-deref", "-d", ref, tr.Commit)
+		_, err = repoOut(ctx, root, "update-ref", "--no-deref", "-d", ref, tr.Commit)
 		return err
 	}
-	_, err = gitOut(ctx, root, "branch", "-D", "--", tr.Branch)
+	_, err = repoOut(ctx, root, "branch", "-D", "--", tr.Branch)
 	return err
 }
 
@@ -237,22 +238,32 @@ func addWorktree(ctx context.Context, root string, tr TaskResult, base string) e
 	if _, err := g.out(ctx, "check-ref-format", ref); err != nil {
 		return err
 	}
-	oid, err := gitOutEnv(ctx, root, g.env(ctx), "", "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+	if err := noConditionalIncludes(ctx, g); err != nil {
+		return err
+	}
+	oid, err := g.out(ctx, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+	if err != nil {
+		return err
+	}
+	env, err := g.env(ctx)
 	if err != nil {
 		return err
 	}
 	branch := exec.CommandContext(ctx, "git", "-C", root, "branch", "--", tr.Branch, oid)
 	nowindow.Set(branch)
-	branch.Env = append(gitenv.WithoutRepoVars(branch.Environ()), g.env(ctx)...)
+	branch.Env = append(gitenv.WithoutRepoVars(branch.Environ()), env...)
 	if out, err := branch.CombinedOutput(); err != nil {
 		return fmt.Errorf("git branch: %s: %w", strings.TrimSpace(string(out)), err)
+	}
+	if env, err = g.env(ctx); err != nil {
+		return err
 	}
 	_, pathErr := os.Lstat(tr.Worktree)
 	pathAbsent := errors.Is(pathErr, os.ErrNotExist)
 	// Never retry: a failed add may have registered the worktree.
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "worktree", "add", "-q", "--", tr.Worktree, tr.Branch)
 	nowindow.Set(cmd)
-	cmd.Env = append(gitenv.WithoutRepoVars(cmd.Environ()), g.env(ctx)...)
+	cmd.Env = append(gitenv.WithoutRepoVars(cmd.Environ()), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		addErr := fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
@@ -261,17 +272,31 @@ func addWorktree(ctx context.Context, root string, tr TaskResult, base string) e
 		registered, listErr := isWorktree(root, tr.Worktree)
 		if pathAbsent {
 			if listErr == nil && registered {
-				if _, removeErr := gitOut(cleanupCtx, root, "worktree", "remove", "--force", "--", tr.Worktree); removeErr != nil {
+				if _, removeErr := repoOut(cleanupCtx, root, "worktree", "remove", "--force", "--", tr.Worktree); removeErr != nil {
 					return errors.Join(addErr, removeErr)
 				}
 			}
 		}
 		if pathAbsent || (listErr == nil && !registered) {
-			if _, deleteErr := gitOut(cleanupCtx, root, "update-ref", "-d", "--", ref, oid); deleteErr != nil {
+			if _, deleteErr := repoOut(cleanupCtx, root, "update-ref", "-d", "--", ref, oid); deleteErr != nil {
 				return errors.Join(addErr, deleteErr)
 			}
 		}
 		return addErr
+	}
+	return nil
+}
+
+// noConditionalIncludes refuses what can hold in the new worktree, where git runs child processes, but not here.
+func noConditionalIncludes(ctx context.Context, g *agentGit) error {
+	out, err := gitStdoutEnv(ctx, g.dir, append(slices.Clone(g.pin), "LC_ALL=C"), "config", "--show-scope", "--name-only", "-z", "--get-regexp", `^includeif\.`)
+	if err != nil {
+		return nil // none, or no config to read, which the next command reports
+	}
+	for entries := strings.Split(out, "\x00"); len(entries) > 1; entries = entries[2:] {
+		if scope := entries[0]; scope == "local" || scope == "worktree" {
+			return fmt.Errorf("the repository config has a conditional include (%q), and hrn cannot turn off the hooks and filters it may bring into a new worktree: remove it, or move it to your global config", entries[1])
+		}
 	}
 	return nil
 }
@@ -326,16 +351,16 @@ func removeWorktree(root string, tr TaskResult) error {
 	case err != nil:
 		return err
 	case registered:
-		if _, err := gitOut(ctx, root, "worktree", "remove", "--force", "--", tr.Worktree); err != nil {
+		if _, err := repoOut(ctx, root, "worktree", "remove", "--force", "--", tr.Worktree); err != nil {
 			return err
 		}
 	default:
 		// Windows locks leave deregistered directories; remove only if empty.
-		_, _ = gitOut(ctx, root, "worktree", "prune")
+		_, _ = repoOut(ctx, root, "worktree", "prune")
 		leftover = RemoveEmptyDir(tr.Worktree)
 	}
 	if _, err := gitOut(ctx, root, "show-ref", "--verify", "--quiet", "--", ref); err == nil {
-		if _, err := gitOut(ctx, root, "branch", "-D", "--", tr.Branch); err != nil {
+		if _, err := repoOut(ctx, root, "branch", "-D", "--", tr.Branch); err != nil {
 			return errors.Join(leftover, err)
 		}
 	}

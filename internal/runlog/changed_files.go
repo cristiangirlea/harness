@@ -51,7 +51,7 @@ func changedFiles(root, head string) ([]string, bool, string, []string) {
 	if !gitenv.SupportsNoLazyFetch() {
 		return nil, false, "", nil
 	}
-	off, err := gitenv.FiltersOff(root)
+	off, err := gitenv.ProgramsOff(root)
 	if err != nil {
 		return nil, false, "", nil
 	}
