@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cristiangirlea/harness/internal/kernel"
 	"github.com/cristiangirlea/harness/internal/mcp"
 )
 
@@ -22,7 +23,7 @@ func FromMCP(server string, c MCPCaller) []Tool {
 	var out []Tool
 	for _, info := range c.Tools() {
 		var schema map[string]any
-		if json.Unmarshal(info.InputSchema, &schema) != nil || schema == nil {
+		if kernel.UnmarshalExact(info.InputSchema, &schema) != nil || schema == nil {
 			schema = map[string]any{}
 		}
 		if _, ok := schema["type"]; !ok {

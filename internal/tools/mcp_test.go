@@ -245,3 +245,11 @@ func TestApprovalTextMarksEveryRowOfALongText(t *testing.T) {
 		}
 	}
 }
+
+func TestFromMCPKeepsTheNumbersOfASchema(t *testing.T) {
+	sent := `{"properties":{"id":{"enum":[9007199254740993],"maximum":18446744073709551615},"x":{"maximum":1e400}},"type":"object"}`
+	tool := FromMCP("s", &fakeCaller{tools: []mcp.ToolInfo{{Name: "get", InputSchema: json.RawMessage(sent)}}})[0]
+	if got, err := json.Marshal(tool.Schema); err != nil || string(got) != sent {
+		t.Errorf("the model is offered %s, %v; want %s", got, err, sent)
+	}
+}
