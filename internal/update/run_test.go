@@ -331,6 +331,63 @@ func TestRunLeavesAloneATargetThatIsNotHrn(t *testing.T) {
 	}
 }
 
+func TestRunCountsACopyThatCannotSayItsVersionAsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(*site, *Options)
+		want string
+	}{
+		{"update", func(*site, *Options) {}, "updated "},
+		{"dry run", func(_ *site, o *Options) { o.DryRun = true }, "would rename "},
+		{"current", func(s *site, _ *Options) { fakeHrn(t, s.a, "new build") }, "already current"},
+		{"rollback", func(s *site, o *Options) {
+			if code, err := s.run(s.options()); code != 0 || err != nil {
+				t.Fatalf("update: %d %v\n%s", code, err, s.out.String())
+			}
+			o.Rollback, o.Source = true, Source{}
+			o.Now = func() time.Time { return stamp.Add(time.Hour) }
+		}, "rolled back "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSite(t)
+			o := s.options()
+			tc.prep(s, &o)
+			git := filepath.Join(t.TempDir(), exe("hrn"))
+			os.WriteFile(git, []byte("#!/bin/sh\necho git version 2.47\n"), 0o755)
+			o.Targets = []string{s.b, git, s.a}
+			before := s.contents(s.b)
+			inner, held := o.Version, true
+			o.Version = func(ctx context.Context, path string) (Version, error) {
+				if path == s.b && held {
+					return Version{}, errors.New("held by another program")
+				}
+				return inner(ctx, path)
+			}
+			code, err := s.run(o)
+			if err != nil || code != 1 {
+				t.Fatalf("code %d, err %v\n%s", code, err, s.out.String())
+			}
+			wantLines(t, s.out.String(), s.b+"  version failed: held by another program", tc.want)
+			if s.contents(s.b) != before {
+				t.Error("the copy that did not answer was replaced")
+			}
+			held = false
+			if code, err := s.run(o); tc.name == "update" && (err != nil || code != 0) {
+				t.Errorf("with only the stranger left out: code %d, err %v\n%s", code, err, s.out.String())
+			}
+		})
+	}
+}
+
+func TestRunSaysWhenNoCopyCouldBeAsked(t *testing.T) {
+	s := newSite(t)
+	o := s.options()
+	o.Version = func(context.Context, string) (Version, error) { return Version{}, errors.New("held") }
+	if code, err := s.run(o); code != 2 || err == nil || !strings.Contains(err.Error(), "could be asked") {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+}
+
 func TestRunDryRunPrintsThePlanAndChangesNothing(t *testing.T) {
 	s := newSite(t)
 	o := s.options()

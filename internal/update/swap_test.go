@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,44 @@ func TestSwapRenamesTheOldBinaryAsideAndCopiesTheCandidateIn(t *testing.T) {
 	}
 	if got, err := version(ctx, target); err != nil || got.Line != newLine {
 		t.Errorf("the target now says %q, %v; want %q", got.Line, err, newLine)
+	}
+}
+
+func TestRunVersionDoesNotTakeASlowAnswerForAnotherProgram(t *testing.T) {
+	path, script := filepath.Join(t.TempDir(), "hrn"), "#!/bin/sh\nexec sleep 30\n"
+	if runtime.GOOS == "windows" {
+		path, script = path+".cmd", "@:again\r\n@goto again\r\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := RunVersion(ctx, path); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotHrn) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunVersionKnowsAnotherProgramThatAnswersAndKeepsRunning(t *testing.T) {
+	path, script := filepath.Join(t.TempDir(), "hrn"), "#!/bin/sh\necho git version 2.47\n: > \"$0.said\"\nexec sleep 30\n"
+	if runtime.GOOS == "windows" {
+		path, script = path+".cmd", "@echo git version 2.47\r\n@type nul > \"%~f0.said\"\r\n@:again\r\n@goto again\r\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(path + ".said"); err == nil {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if _, err := RunVersion(ctx, path); !errors.Is(err, ErrNotHrn) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

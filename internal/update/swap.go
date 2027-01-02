@@ -33,6 +33,10 @@ func RunVersion(ctx context.Context, path string) (Version, error) {
 	cmd.Stdin = nil
 	out, err := cmd.Output()
 	if err != nil {
+		// A command killed at the deadline also ends as an exit error, but without output it has not said that it is another program.
+		if ctx.Err() != nil && len(out) == 0 {
+			return Version{}, fmt.Errorf("%s version: %w", path, ctx.Err())
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(out) == 0 {
 			return Version{}, fmt.Errorf("%w: %s version: %v", ErrNotHrn, path, err)

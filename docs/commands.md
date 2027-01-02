@@ -405,7 +405,8 @@ Two `modified` builds of one commit count as the same only when their files cont
 **Targets.** The running executable (resolved through symlinks) and every `hrn` (`hrn.exe`) on
 `PATH`, in `$GOPATH/bin` or `~/go/bin` and, on Windows, in `%LOCALAPPDATA%\hrn`, each listed
 once with its version line. A file called hrn that does not answer `version` like hrn is left
-alone.
+alone. One that cannot be started, or has not answered after 20 seconds, is left alone too, but
+counts as failed.
 
 **Backups.** Each target is renamed to `hrn-<build>-<yyyymmdd-hhmm>.prev[.exe]` beside it
 (`<build>` is its short commit or module version, else `unknown`): Windows refuses to overwrite
