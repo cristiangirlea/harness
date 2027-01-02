@@ -121,7 +121,8 @@ func TestA2AHostAndStates(t *testing.T) {
 	for _, c := range []struct{ status, state string }{
 		{"ok", "TASK_STATE_COMPLETED"}, {"canceled", "TASK_STATE_CANCELED"}, {"refused", "TASK_STATE_REJECTED"},
 		{"error", "TASK_STATE_FAILED"}, {"budget", "TASK_STATE_FAILED"}, {"limited", "TASK_STATE_FAILED"},
-		{"max_turns", "TASK_STATE_FAILED"}, {"timeout", "TASK_STATE_FAILED"}, {"unheard-of", ""},
+		{"max_turns", "TASK_STATE_FAILED"}, {"timeout", "TASK_STATE_FAILED"}, {"invalid_output", "TASK_STATE_FAILED"},
+		{"unheard-of", ""},
 	} {
 		data := `{"result":{"status":"` + c.status + `","final":"PRIVATE_OUTPUT"}}`
 		if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(data), 0600); err != nil {
