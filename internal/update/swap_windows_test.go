@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -72,5 +74,64 @@ func TestARenameThatCannotWorkFailsAtOnce(t *testing.T) {
 	}
 	if took := time.Since(start); took > renameBudget/2 {
 		t.Errorf("took %s", took)
+	}
+}
+
+func TestTwoUpdatesThatWaitForTheSameFileKeepTheOldBuild(t *testing.T) {
+	target, candidate, version := installation(t)
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold(t, target, 300*time.Millisecond)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() {
+			time.Sleep(time.Duration(i) * 25 * time.Millisecond)
+			_, _ = Swap(context.Background(), target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version)
+		})
+	}
+	wg.Wait()
+	backup := filepath.Join(filepath.Dir(target), BackupName(target, parse(t, oldLine), stamp))
+	if got, err := os.ReadFile(backup); err != nil || string(got) != string(before) {
+		t.Errorf("the backup no longer holds the old build (%v)", err)
+	}
+}
+
+func TestInstallAndRestoreOutlastAFileThatIsBrieflyHeld(t *testing.T) {
+	target, candidate, _ := installation(t)
+	// Replacing a file somebody has open is refused as "access denied".
+	hold(t, target, 300*time.Millisecond)
+	if err := install(candidate, target); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	cause := errors.New("cause")
+	hold(t, target, 600*time.Millisecond)
+	hold(t, candidate, 900*time.Millisecond)
+	if err := restore(candidate, target, cause); !errors.Is(err, cause) || !strings.Contains(err.Error(), "the old binary was put back") {
+		t.Fatalf("restore: %v", err)
+	}
+}
+
+func TestARollbackThatCannotBeUndoneSaysWhereTheBinaryIs(t *testing.T) {
+	old := renameBudget
+	renameBudget = 200 * time.Millisecond
+	t.Cleanup(func() { renameBudget = old })
+	target, candidate, version := installation(t)
+	ctx := context.Background()
+	backup, err := Swap(ctx, target, candidate, parse(t, oldLine), parse(t, newLine), stamp, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold(t, backup, time.Hour)
+	// A folder takes the binary's name as soon as the binary is moved aside.
+	go func() {
+		for os.Mkdir(target, 0o755) != nil {
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	_, err = Rollback(ctx, target, stamp.Add(time.Minute), version)
+	if err == nil || !strings.Contains(err.Error(), "the current binary could not be put back from ") || !strings.Contains(err.Error(), ".rolledback") {
+		t.Errorf("err = %v, want the place of the current binary", err)
 	}
 }
